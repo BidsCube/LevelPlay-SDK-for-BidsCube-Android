@@ -1,0 +1,48 @@
+{
+    "logs": [
+        {
+            "outputFile": "com.bidscube.sdk-release-40:/values-no/values-no.xml",
+            "map": [
+                {
+                    "source": "/Users/catchman/.gradle/caches/8.11.1/transforms/882246349004a594076abe919e8ba769/transformed/tv-ads-1.0.0/res/values-no/values.xml",
+                    "from": {
+                        "startLines": "4,5,6,9",
+                        "startColumns": "0,0,0,0",
+                        "startOffsets": "197,243,376,600",
+                        "endColumns": "45,132,56,76",
+                        "endOffsets": "242,375,432,676"
+                    },
+                    "to": {
+                        "startLines": "2,3,4,5",
+                        "startColumns": "4,4,4,4",
+                        "startOffsets": "55,105,242,303",
+                        "endColumns": "49,136,60,80",
+                        "endOffsets": "100,237,298,379"
+                    }
+                }
+            ]
+        },
+        {
+            "outputFile": "com.bidscube.sdk-mergeReleaseResources-38:/values-no/values-no.xml",
+            "map": [
+                {
+                    "source": "/Users/catchman/.gradle/caches/8.11.1/transforms/882246349004a594076abe919e8ba769/transformed/tv-ads-1.0.0/res/values-no/values.xml",
+                    "from": {
+                        "startLines": "4,5,6,9",
+                        "startColumns": "0,0,0,0",
+                        "startOffsets": "197,243,376,600",
+                        "endColumns": "45,132,56,76",
+                        "endOffsets": "242,375,432,676"
+                    },
+                    "to": {
+                        "startLines": "2,3,4,5",
+                        "startColumns": "4,4,4,4",
+                        "startOffsets": "55,105,242,303",
+                        "endColumns": "49,136,60,80",
+                        "endOffsets": "100,237,298,379"
+                    }
+                }
+            ]
+        }
+    ]
+}

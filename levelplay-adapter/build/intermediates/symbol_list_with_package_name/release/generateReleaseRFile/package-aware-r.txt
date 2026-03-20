@@ -1,0 +1,1 @@
+com.ironsource.adapters.custom.bidscube

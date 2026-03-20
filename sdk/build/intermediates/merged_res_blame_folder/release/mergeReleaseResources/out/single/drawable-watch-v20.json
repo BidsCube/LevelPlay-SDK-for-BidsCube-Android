@@ -1,0 +1,6 @@
+[
+    {
+        "merged": "com.bidscube.sdk-release-40:/drawable-watch-v20/abc_dialog_material_background.xml",
+        "source": "com.bidscube.sdk-appcompat-1.6.1-22:/drawable-watch-v20/abc_dialog_material_background.xml"
+    }
+]

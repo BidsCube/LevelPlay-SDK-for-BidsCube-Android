@@ -1,0 +1,29 @@
+# Single source of truth for dependency versions (autonomous / reproducible builds).
+# Bump here when upgrading SDK, adapter, or third-party libs.
+
+[versions]
+unity-mediation-sdk = "9.2.0"
+jetbrains-annotations = "24.1.0"
+
+media3 = "1.4.1"
+desugar-jdk-libs = "2.0.4"
+google-ump = "2.2.0"
+play-services-ads-identifier = "18.0.1"
+interactivemedia = "3.33.0"
+androidx-cardview = "1.0.0"
+google-material = "1.12.0"
+glide = "4.15.1"
+
+[libraries]
+unity-mediation-sdk = { group = "com.unity3d.ads-mediation", name = "mediation-sdk", version.ref = "unity-mediation-sdk" }
+jetbrains-annotations = { group = "org.jetbrains", name = "annotations", version.ref = "jetbrains-annotations" }
+
+androidx-media3-common = { group = "androidx.media3", name = "media3-common", version.ref = "media3" }
+androidx-media3-ui = { group = "androidx.media3", name = "media3-ui", version.ref = "media3" }
+android-desugar-jdk-libs = { group = "com.android.tools", name = "desugar_jdk_libs", version.ref = "desugar-jdk-libs" }
+google-ump = { group = "com.google.android.ump", name = "user-messaging-platform", version.ref = "google-ump" }
+play-services-ads-identifier = { group = "com.google.android.gms", name = "play-services-ads-identifier", version.ref = "play-services-ads-identifier" }
+google-interactivemedia = { group = "com.google.ads.interactivemedia.v3", name = "interactivemedia", version.ref = "interactivemedia" }
+androidx-cardview = { group = "androidx.cardview", name = "cardview", version.ref = "androidx-cardview" }
+google-material = { group = "com.google.android.material", name = "material", version.ref = "google-material" }
+glide = { group = "com.github.bumptech.glide", name = "glide", version.ref = "glide" }
