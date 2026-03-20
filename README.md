@@ -66,7 +66,7 @@ dependencies {
 
 The adapter depends on `:sdk` transitively.
 
-**Versions:** опубліковані артефакти за замовчуванням мають версію **1.0.0** (`com.bidscube:bidscube-sdk` та `com.bidscube:levelplay-bidscube-adapter`). Для збірки/CI можна перевизначити через змінні середовища `BidscubeVersion` та `BidscubeLevelPlayAdapterVersion`. Версія **Unity mediation SDK** у цьому репозиторії задається в **`gradle/libs.versions.toml`** (`unity-mediation-sdk`). Адаптер повідомляє LevelPlay про свою версію через `BidscubeCustomAdapter#getAdapterVersion()` (**1.0.0**).
+**Versions:** published artifacts default to **1.0.0** (`com.bidscube:bidscube-sdk` and `com.bidscube:levelplay-bidscube-adapter`). Override for local builds / CI with env vars `BidscubeVersion` and `BidscubeLevelPlayAdapterVersion`. The **Unity mediation SDK** version for this repo is defined in **`gradle/libs.versions.toml`** (`unity-mediation-sdk`). The adapter reports its version to LevelPlay via `BidscubeCustomAdapter#getAdapterVersion()` (**1.0.0**).
 
 ### 2. LevelPlay Dashboard setup
 
@@ -249,6 +249,6 @@ Requires **JDK 17+** and **Android SDK** (`ANDROID_HOME`).
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See `LICENSE`.
 
-**Version:** Bidscube Android SDK **1.0.0** · LevelPlay adapter **1.0.0** (див. також секцію *Unity LevelPlay integration* вище).
+**Version:** Bidscube Android SDK **1.0.0** · LevelPlay adapter **1.0.0** (see *Unity LevelPlay integration* above).
