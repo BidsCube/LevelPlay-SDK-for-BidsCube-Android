@@ -96,7 +96,7 @@ public class SDKConfig {
     }
 
     /**
-     * Get the SDK version from environment variable or default to 1.0.0 (align with published AAR / Unity).
+     * Get the SDK version from environment variable or default to 1.0.0 (align with published AAR / LevelPlay adapter).
      */
     private static String getSDKVersion() {
         return System.getenv().getOrDefault("BidscubeVersion", "1.0.0");

@@ -53,7 +53,7 @@ afterEvaluate {
 
                     pom {
                         name.set("LevelPlay Bidscube Adapter")
-                        description.set("Unity LevelPlay custom adapter for Bidscube Android SDK.")
+                        description.set("IronSource LevelPlay custom-network adapter for native Bidscube Android SDK.")
                         url.set("https://github.com/BidsCube/LevelPlay-SDK-Android")
 
                         licenses {

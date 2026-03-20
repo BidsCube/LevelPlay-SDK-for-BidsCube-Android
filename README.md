@@ -1,17 +1,17 @@
 # Bidscube SDK for Android
 
-Android SDK for image, video, and native ads with GDPR/CCPA consent. This repository now contains:
+Android SDK for image, video, and native ads with GDPR/CCPA consent. This repository contains:
 
-- the core Android SDK module: `:sdk`
-- the Unity LevelPlay adapter module: `:levelplay-adapter`
+- **`:sdk`** — core Bidscube Android SDK (AAR)
+- **`:levelplay-adapter`** — optional IronSource **LevelPlay** custom-network adapter for **native** Android apps (Kotlin/Java)
 
 ## Requirements
 
 - **Android** minSdk 24+
-- **Bidscube SDK** 1.0.0+
-- **Unity LevelPlay** (optional) SDK `com.unity3d.ads-mediation:mediation-sdk:9.2.0` and adapter `levelplay-bidscube-adapter` 1.0.0
+- **Bidscube SDK** 1.0.0+ (`:sdk`)
+- **LevelPlay mediation** (optional): add `com.bidscube:levelplay-bidscube-adapter` plus IronSource LevelPlay SDK on the Maven coordinate `com.unity3d.ads-mediation:mediation-sdk` (version in `gradle/libs.versions.toml`, e.g. 9.2.0)
 - Permissions: `INTERNET`, `ACCESS_NETWORK_STATE`
-- For LevelPlay mediation: Bidscube `placementId` per ad unit instance
+- For LevelPlay: configure Bidscube **`placementId`** on the custom-network instance in the IronSource dashboard
 
 ---
 
@@ -51,24 +51,24 @@ In app `build.gradle.kts`: `implementation(project(":sdk"))`.
 
 ---
 
-## Unity LevelPlay integration
+## LevelPlay (IronSource) mediation — native Android
 
-To use Bidscube as a custom network in Unity LevelPlay:
+Use this when you integrate Bidscube as a **custom network** in **LevelPlay on a native Android app** (not a game engine export path).
 
 ### 1. Add dependencies
 
 ```kotlin
 dependencies {
-    implementation("com.unity3d.ads-mediation:mediation-sdk:9.2.0") // version matches gradle/libs.versions.toml
+    implementation("com.unity3d.ads-mediation:mediation-sdk:9.2.0") // IronSource LevelPlay; align with gradle/libs.versions.toml
     implementation("com.bidscube:levelplay-bidscube-adapter:1.0.0")
 }
 ```
 
 The adapter depends on `:sdk` transitively.
 
-**Versions:** published artifacts default to **1.0.0** (`com.bidscube:bidscube-sdk` and `com.bidscube:levelplay-bidscube-adapter`). Override for local builds / CI with env vars `BidscubeVersion` and `BidscubeLevelPlayAdapterVersion`. The **Unity mediation SDK** version for this repo is defined in **`gradle/libs.versions.toml`** (`unity-mediation-sdk`). The adapter reports its version to LevelPlay via `BidscubeCustomAdapter#getAdapterVersion()` (**1.0.0**).
+**Versions:** published artifacts default to **1.0.0** (`com.bidscube:bidscube-sdk`, `com.bidscube:levelplay-bidscube-adapter`). Override for local builds / CI with `BidscubeVersion` and `BidscubeLevelPlayAdapterVersion`. The LevelPlay **`mediation-sdk`** version is in **`gradle/libs.versions.toml`** (key `unity-mediation-sdk`). The adapter reports to LevelPlay via `BidscubeCustomAdapter#getAdapterVersion()` (**1.0.0**).
 
-### 2. LevelPlay Dashboard setup
+### 2. IronSource / LevelPlay dashboard
 
 - Package: `com.ironsource.adapters.custom.bidscube`
 - Base adapter class: `com.ironsource.adapters.custom.bidscube.BidscubeCustomAdapter`
@@ -251,4 +251,4 @@ Requires **JDK 17+** and **Android SDK** (`ANDROID_HOME`).
 
 MIT. See `LICENSE`.
 
-**Version:** Bidscube Android SDK **1.0.0** · LevelPlay adapter **1.0.0** (see *Unity LevelPlay integration* above).
+**Version:** Bidscube Android SDK **1.0.0** · LevelPlay adapter **1.0.0** (see *LevelPlay (IronSource) mediation* above).
