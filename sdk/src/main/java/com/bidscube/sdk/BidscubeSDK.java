@@ -287,6 +287,22 @@ public class BidscubeSDK {
         sdkInstance.enableConsentDebugMode(deviceId);
     }
 
+    /**
+     * Update publisher user id after initialization. Sent as {@code user_id} on ad requests for postback.
+     */
+    public static void setUserId(String userId) {
+        checkInitialization();
+        sdkInstance.setUserId(userId);
+    }
+
+    /**
+     * Current publisher user id, or null if unset.
+     */
+    public static String getUserId() {
+        checkInitialization();
+        return sdkInstance.getUserId();
+    }
+
     private static void checkInitialization() {
         if (sdkInstance == null || !sdkInstance.isInitialized()) {
             throw new IllegalStateException("SDK not initialized. Call BidscubeSDK.initialize() first.");

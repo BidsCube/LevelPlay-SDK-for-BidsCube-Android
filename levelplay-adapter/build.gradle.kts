@@ -37,7 +37,7 @@ dependencies {
     implementation(libs.jetbrains.annotations)
 }
 
-val adapterVersion = System.getenv("BidscubeLevelPlayAdapterVersion") ?: "1.0.1"
+val adapterVersion = System.getenv("BidscubeLevelPlayAdapterVersion") ?: "1.0.2"
 
 afterEvaluate {
     val releaseComponent = components.findByName("release")

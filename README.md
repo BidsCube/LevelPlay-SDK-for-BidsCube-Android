@@ -8,7 +8,7 @@ Android SDK for image, video, and native ads with GDPR/CCPA consent. This reposi
 ## Requirements
 
 - **Android** minSdk 24+
-- **Bidscube SDK** 1.0.1+ (`:sdk`)
+- **Bidscube SDK** 1.0.2+ (`:sdk`)
 - **LevelPlay mediation** (optional): add `com.bidscube:levelplay-bidscube-adapter` plus IronSource LevelPlay SDK on the Maven coordinate `com.unity3d.ads-mediation:mediation-sdk` (version in `gradle/libs.versions.toml`, e.g. 9.2.0)
 - Permissions: `INTERNET`, `ACCESS_NETWORK_STATE`
 - For LevelPlay: configure Bidscube **`placementId`** on the custom-network instance in the IronSource dashboard
@@ -21,7 +21,7 @@ Android SDK for image, video, and native ads with GDPR/CCPA consent. This reposi
 
 ```kotlin
 dependencies {
-    implementation("com.bidscube:bidscube-sdk:1.0.1")
+    implementation("com.bidscube:bidscube-sdk:1.0.2")
 }
 ```
 
@@ -33,7 +33,7 @@ Publishers normally add only:
 
 ```kotlin
 dependencies {
-    implementation("com.bidscube:levelplay-bidscube-adapter:1.0.1")
+    implementation("com.bidscube:levelplay-bidscube-adapter:1.0.2")
 }
 ```
 
@@ -225,4 +225,4 @@ Requires **JDK 17+** and **Android SDK** (`ANDROID_HOME`).
 
 MIT. See `LICENSE`.
 
-**Version:** Bidscube Android SDK **1.0.1** · LevelPlay adapter **1.0.1** — see `RELEASE_STATUS.md`.
+**Version:** Bidscube Android SDK **1.0.2** · LevelPlay adapter **1.0.2** — see `RELEASE_STATUS.md`.

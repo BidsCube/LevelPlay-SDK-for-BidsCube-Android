@@ -52,7 +52,7 @@ dependencies {
     implementation(libs.glide)
 }
 
-val sdkVersion by extra(System.getenv("BidscubeVersion") ?: "1.0.1")
+val sdkVersion by extra(System.getenv("BidscubeVersion") ?: "1.0.2")
 
 afterEvaluate {
     publishing {

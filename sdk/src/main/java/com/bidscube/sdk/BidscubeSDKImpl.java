@@ -367,4 +367,22 @@ class BidscubeSDKImpl {
     public void setConfig(SDKConfig config) {
         this.config = config;
     }
+
+    /**
+     * Update publisher user id after init. Sent as {@code user_id} on subsequent ad requests.
+     */
+    public void setUserId(String userId) {
+        String normalized = userId == null || userId.trim().isEmpty() ? null : userId.trim();
+        if (deviceInfo != null) {
+            deviceInfo = deviceInfo.withUserId(normalized);
+            if (adDisplayManager != null) {
+                adDisplayManager = new AdDisplayManager(context, deviceInfo);
+            }
+        }
+        SDKLogger.d(TAG, "user_id updated: " + (normalized != null));
+    }
+
+    public String getUserId() {
+        return deviceInfo != null ? deviceInfo.getUserId() : null;
+    }
 }

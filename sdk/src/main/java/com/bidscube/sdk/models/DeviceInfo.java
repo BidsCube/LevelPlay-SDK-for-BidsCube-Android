@@ -135,4 +135,14 @@ public class DeviceInfo {
     public String getUserId() {
         return userId;
     }
+
+    /**
+     * Copy with a different publisher user id (for runtime {@code BidscubeSDK.setUserId}).
+     */
+    public DeviceInfo withUserId(String newUserId) {
+        return new DeviceInfo(
+                bundle, appName, appStoreUrl, language,
+                deviceWidth, deviceHeight, userAgent, ifa, dnt, appVersion,
+                gdpr, gdprConsent, usPrivacy, coppa, newUserId);
+    }
 }
