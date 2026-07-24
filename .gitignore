@@ -21,8 +21,25 @@
 # Gradle wrapper (keep in repo)
 !gradle/wrapper/gradle-wrapper.jar
 
-# virtual machine crash logs, see http://www.java.com/en/download/help/error_hotspot.xml
+# virtual machine crash logs
 hs_err_pid*
 replay_pid*
+
+# Android / Gradle (never ship in archives)
+.gradle/
+build/
+local.properties
+*.iml
+.idea/
+.DS_Store
+__MACOSX/
+._*
+
+# Signing keys (never commit)
+keys/
+*.asc
+*.asc.base64
+
+# Legacy ignores (do not use for release archives)
 pom.xml
 settings.xml

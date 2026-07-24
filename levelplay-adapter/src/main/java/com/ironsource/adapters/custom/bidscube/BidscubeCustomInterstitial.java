@@ -16,15 +16,14 @@ import org.jetbrains.annotations.NotNull;
 
 public class BidscubeCustomInterstitial extends BaseInterstitial<BidscubeCustomAdapter> {
 
-    private static final String KEY_PLACEMENT = "placementId";
-
     public BidscubeCustomInterstitial(NetworkSettings networkSettings) {
         super(networkSettings);
     }
 
     @Override
     public void loadAd(@NotNull AdData adData, @NotNull Context context, @NotNull InterstitialAdListener listener) {
-        String placementId = adData.getString(KEY_PLACEMENT);
+        BidscubeLevelPlayServerParams params = BidscubeLevelPlayServerParams.from(adData);
+        String placementId = params.placementId;
         if (placementId == null || placementId.isEmpty()) {
             listener.onAdLoadFailed(AdapterErrorType.ADAPTER_ERROR_TYPE_INTERNAL, AdapterErrors.ADAPTER_ERROR_MISSING_PARAMS, "Missing placementId");
             return;
@@ -35,6 +34,7 @@ public class BidscubeCustomInterstitial extends BaseInterstitial<BidscubeCustomA
         }
 
         try {
+            // Static/image interstitial (this release). Availability precheck; show may request again.
             BidscubeSDK.getImageAdView(placementId, new AdCallback() {
                 private boolean finished;
 
@@ -79,13 +79,14 @@ public class BidscubeCustomInterstitial extends BaseInterstitial<BidscubeCustomA
 
     @Override
     public boolean isAdAvailable(@NotNull AdData adData) {
-        String placementId = adData.getString(KEY_PLACEMENT);
-        return placementId != null && BidscubeLevelPlayState.loadedInterstitialPlacements.contains(placementId);
+        BidscubeLevelPlayServerParams params = BidscubeLevelPlayServerParams.from(adData);
+        return params.placementId != null && BidscubeLevelPlayState.loadedInterstitialPlacements.contains(params.placementId);
     }
 
     @Override
     public void showAd(@NotNull AdData adData, @NotNull Activity activity, @NotNull InterstitialAdListener listener) {
-        String placementId = adData.getString(KEY_PLACEMENT);
+        BidscubeLevelPlayServerParams params = BidscubeLevelPlayServerParams.from(adData);
+        String placementId = params.placementId;
         if (placementId == null || placementId.isEmpty()) {
             listener.onAdShowFailed(AdapterErrors.ADAPTER_ERROR_MISSING_PARAMS, "Missing placementId");
             return;
@@ -138,9 +139,9 @@ public class BidscubeCustomInterstitial extends BaseInterstitial<BidscubeCustomA
 
     @Override
     public void destroyAd(@NotNull AdData adData) {
-        String placementId = adData.getString(KEY_PLACEMENT);
-        if (placementId != null) {
-            BidscubeLevelPlayState.loadedInterstitialPlacements.remove(placementId);
+        BidscubeLevelPlayServerParams params = BidscubeLevelPlayServerParams.from(adData);
+        if (params.placementId != null) {
+            BidscubeLevelPlayState.loadedInterstitialPlacements.remove(params.placementId);
         }
     }
 }

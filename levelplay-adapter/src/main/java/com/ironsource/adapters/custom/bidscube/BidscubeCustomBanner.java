@@ -19,15 +19,14 @@ import org.jetbrains.annotations.NotNull;
 
 public class BidscubeCustomBanner extends BaseBanner<BidscubeCustomAdapter> {
 
-    private static final String KEY_PLACEMENT = "placementId";
-
     public BidscubeCustomBanner(NetworkSettings networkSettings) {
         super(networkSettings);
     }
 
     @Override
     public void loadAd(@NotNull AdData adData, @NotNull Activity activity, @NotNull ISBannerSize bannerSize, @NotNull BannerAdListener listener) {
-        String placementId = adData.getString(KEY_PLACEMENT);
+        BidscubeLevelPlayServerParams params = BidscubeLevelPlayServerParams.from(adData);
+        String placementId = params.placementId;
         if (placementId == null || placementId.isEmpty()) {
             listener.onAdLoadFailed(AdapterErrorType.ADAPTER_ERROR_TYPE_INTERNAL, AdapterErrors.ADAPTER_ERROR_MISSING_PARAMS, "Missing placementId");
             return;

@@ -80,7 +80,8 @@ public class DeviceInfoProvider {
                     gdprApplies,
                     consentString,
                     usPrivacy,
-                    coppa);
+                    coppa,
+                    config.getUserId());
 
             new Handler(Looper.getMainLooper()).post(() -> callback.accept(deviceInfo));
         }).start();

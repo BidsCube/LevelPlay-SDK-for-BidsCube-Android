@@ -16,15 +16,14 @@ import org.jetbrains.annotations.NotNull;
 
 public class BidscubeCustomRewardedVideo extends BaseRewardedVideo<BidscubeCustomAdapter> {
 
-    private static final String KEY_PLACEMENT = "placementId";
-
     public BidscubeCustomRewardedVideo(NetworkSettings networkSettings) {
         super(networkSettings);
     }
 
     @Override
     public void loadAd(@NotNull AdData adData, @NotNull Context context, @NotNull RewardedVideoAdListener listener) {
-        String placementId = adData.getString(KEY_PLACEMENT);
+        BidscubeLevelPlayServerParams params = BidscubeLevelPlayServerParams.from(adData);
+        String placementId = params.placementId;
         if (placementId == null || placementId.isEmpty()) {
             listener.onAdLoadFailed(AdapterErrorType.ADAPTER_ERROR_TYPE_INTERNAL, AdapterErrors.ADAPTER_ERROR_MISSING_PARAMS, "Missing placementId");
             return;
@@ -35,6 +34,7 @@ public class BidscubeCustomRewardedVideo extends BaseRewardedVideo<BidscubeCusto
         }
 
         try {
+            // Availability precheck; render may run again on show (see docs/LEVELPLAY_MEDIATION.md).
             BidscubeSDK.getVideoAdView(placementId, new AdCallback() {
                 private boolean finished;
 
@@ -79,13 +79,14 @@ public class BidscubeCustomRewardedVideo extends BaseRewardedVideo<BidscubeCusto
 
     @Override
     public boolean isAdAvailable(@NotNull AdData adData) {
-        String placementId = adData.getString(KEY_PLACEMENT);
-        return placementId != null && BidscubeLevelPlayState.loadedRewardedPlacements.contains(placementId);
+        BidscubeLevelPlayServerParams params = BidscubeLevelPlayServerParams.from(adData);
+        return params.placementId != null && BidscubeLevelPlayState.loadedRewardedPlacements.contains(params.placementId);
     }
 
     @Override
     public void showAd(@NotNull AdData adData, @NotNull Activity activity, @NotNull RewardedVideoAdListener listener) {
-        String placementId = adData.getString(KEY_PLACEMENT);
+        BidscubeLevelPlayServerParams params = BidscubeLevelPlayServerParams.from(adData);
+        String placementId = params.placementId;
         if (placementId == null || placementId.isEmpty()) {
             listener.onAdShowFailed(AdapterErrors.ADAPTER_ERROR_MISSING_PARAMS, "Missing placementId");
             return;
@@ -94,6 +95,8 @@ public class BidscubeCustomRewardedVideo extends BaseRewardedVideo<BidscubeCusto
             listener.onAdShowFailed(AdapterErrors.ADAPTER_ERROR_AD_EXPIRED, "Rewarded ad is not ready");
             return;
         }
+
+        final BidscubeRewardedRewardGuard rewardGuard = new BidscubeRewardedRewardGuard();
 
         try {
             BidscubeSDK.setActivity(activity);
@@ -124,12 +127,14 @@ public class BidscubeCustomRewardedVideo extends BaseRewardedVideo<BidscubeCusto
 
                 @Override
                 public void onAdClosed(String placementId) {
+                    rewardGuard.onAdClosedBeforeCompletion();
                     BidscubeLevelPlayState.loadedRewardedPlacements.remove(placementId);
                     BidscubeLevelPlayState.runOnMain(listener::onAdClosed);
                 }
 
                 @Override
                 public void onAdFailed(String placementId, int errorCode, String errorMessage) {
+                    rewardGuard.onShowFailed();
                     BidscubeLevelPlayState.loadedRewardedPlacements.remove(placementId);
                     BidscubeLevelPlayState.runOnMain(() ->
                             listener.onAdShowFailed(errorCode != 0 ? errorCode : AdapterErrors.ADAPTER_ERROR_INTERNAL, errorMessage)
@@ -143,11 +148,18 @@ public class BidscubeCustomRewardedVideo extends BaseRewardedVideo<BidscubeCusto
 
                 @Override
                 public void onVideoAdCompleted(String placementId) {
+                    rewardGuard.onVideoCompleted();
                     BidscubeLevelPlayState.runOnMain(listener::onAdEnded);
-                    BidscubeLevelPlayState.runOnMain(listener::onAdRewarded);
+                    rewardGuard.maybeReward(listener);
+                }
+
+                @Override
+                public void onVideoAdSkipped(String placementId) {
+                    rewardGuard.onVideoSkipped();
                 }
             });
         } catch (Throwable throwable) {
+            rewardGuard.onShowFailed();
             BidscubeLevelPlayState.loadedRewardedPlacements.remove(placementId);
             listener.onAdShowFailed(AdapterErrors.ADAPTER_ERROR_INTERNAL, throwable.getMessage());
         }
@@ -155,9 +167,9 @@ public class BidscubeCustomRewardedVideo extends BaseRewardedVideo<BidscubeCusto
 
     @Override
     public void destroyAd(@NotNull AdData adData) {
-        String placementId = adData.getString(KEY_PLACEMENT);
-        if (placementId != null) {
-            BidscubeLevelPlayState.loadedRewardedPlacements.remove(placementId);
+        BidscubeLevelPlayServerParams params = BidscubeLevelPlayServerParams.from(adData);
+        if (params.placementId != null) {
+            BidscubeLevelPlayState.loadedRewardedPlacements.remove(params.placementId);
         }
     }
 }

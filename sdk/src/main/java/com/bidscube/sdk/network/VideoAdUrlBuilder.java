@@ -38,6 +38,11 @@ public class VideoAdUrlBuilder {
                .appendQueryParameter("language", deviceInfo.getLanguage())
                .appendQueryParameter("deviceWidth", String.valueOf(deviceInfo.getDeviceWidth()))
                .appendQueryParameter("deviceHeight", String.valueOf(deviceInfo.getDeviceHeight()));
+
+        String userId = deviceInfo.getUserId();
+        if (userId != null && !userId.trim().isEmpty()) {
+            builder.appendQueryParameter("user_id", userId);
+        }
         
         return builder.build();
     }

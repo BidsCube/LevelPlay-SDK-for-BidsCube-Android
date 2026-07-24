@@ -75,13 +75,22 @@ jobs:
             exit 1
           fi
 
+      - name: Build clean source archive (git archive)
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        run: |
+          git archive --format=zip --output LevelPlay-SDK-Android-release.zip HEAD
+          chmod +x tools/verify-clean-archive.sh
+          tools/verify-clean-archive.sh LevelPlay-SDK-Android-release.zip
+
       - name: Create GitHub Release and upload AAR
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
           name: ${{ github.ref_name }}
           body: "Bidscube Android SDK ${{ github.ref_name }}"
-          files: sdk/build/outputs/aar/sdk-release.aar
+          files: |
+            sdk/build/outputs/aar/sdk-release.aar
+            LevelPlay-SDK-Android-release.zip
           draft: false
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

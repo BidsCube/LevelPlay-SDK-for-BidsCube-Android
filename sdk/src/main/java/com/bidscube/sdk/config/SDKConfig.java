@@ -27,6 +27,9 @@ public class SDKConfig {
     private final String usPrivacy;
     private final Boolean coppa;
 
+    /** Publisher user id forwarded to SSP as query param {@code user_id} (for postback). */
+    private final String userId;
+
     private SDKConfig(Builder builder) {
         this.appId = builder.appId;
         this.appName = builder.appName;
@@ -41,6 +44,7 @@ public class SDKConfig {
         this.gdprConsent = builder.gdprConsent;
         this.usPrivacy = builder.usPrivacy;
         this.coppa = builder.coppa;
+        this.userId = builder.userId;
     }
 
     public String getAppId() {
@@ -96,10 +100,17 @@ public class SDKConfig {
     }
 
     /**
-     * Get the SDK version from environment variable or default to 1.0.0 (align with published AAR / LevelPlay adapter).
+     * Publisher user id sent to the server as {@code user_id} on ad requests.
+     */
+    public String getUserId() {
+        return userId;
+    }
+
+    /**
+     * Get the SDK version from environment variable or default to 1.0.1 (align with published AAR / LevelPlay adapter).
      */
     private static String getSDKVersion() {
-        return System.getenv().getOrDefault("BidscubeVersion", "1.0.0");
+        return System.getenv().getOrDefault("BidscubeVersion", "1.0.1");
     }
 
     /**
@@ -121,6 +132,7 @@ public class SDKConfig {
         private String gdprConsent = null;
         private String usPrivacy = null;
         private Boolean coppa = null;
+        private String userId = null;
 
         /**
          * Create a new Builder with automatic app detection
@@ -279,6 +291,14 @@ public class SDKConfig {
          */
         public Builder coppa(Boolean coppa) {
             this.coppa = coppa;
+            return this;
+        }
+
+        /**
+         * Set publisher user id. Sent to SSP as query parameter {@code user_id} for postback.
+         */
+        public Builder userId(String userId) {
+            this.userId = userId;
             return this;
         }
 

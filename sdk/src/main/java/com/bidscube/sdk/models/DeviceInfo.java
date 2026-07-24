@@ -21,6 +21,7 @@ public class DeviceInfo {
     private final String gdprConsent;
     private final String usPrivacy;
     private final boolean coppa;
+    private final String userId;
 
     private static final int DEFAULT_GDPR = 0;
     private static final String DEFAULT_GDPR_CONSENT = "";
@@ -33,7 +34,8 @@ public class DeviceInfo {
     public DeviceInfo(String bundle, String appName, String appStoreUrl, String language,
                       int deviceWidth, int deviceHeight, String userAgent, String ifa,
                       int dnt, String appVersion,
-                      int gdpr, String gdprConsent, String usPrivacy, boolean coppa) {
+                      int gdpr, String gdprConsent, String usPrivacy, boolean coppa,
+                      String userId) {
         this.bundle = bundle;
         this.appName = appName;
         this.appStoreUrl = appStoreUrl;
@@ -48,6 +50,19 @@ public class DeviceInfo {
         this.gdprConsent = gdprConsent;
         this.usPrivacy = usPrivacy;
         this.coppa = coppa;
+        this.userId = userId;
+    }
+
+    /**
+     * Constructor with GDPR/CCPA/COPPA and optional publisher user id.
+     */
+    public DeviceInfo(String bundle, String appName, String appStoreUrl, String language,
+                      int deviceWidth, int deviceHeight, String userAgent, String ifa,
+                      int dnt, String appVersion,
+                      int gdpr, String gdprConsent, String usPrivacy, boolean coppa) {
+        this(bundle, appName, appStoreUrl, language, deviceWidth, deviceHeight,
+                userAgent, ifa, dnt, appVersion,
+                gdpr, gdprConsent, usPrivacy, coppa, null);
     }
 
     /**
@@ -58,7 +73,7 @@ public class DeviceInfo {
                       int dnt, String appVersion) {
         this(bundle, appName, appStoreUrl, language, deviceWidth, deviceHeight,
                 userAgent, ifa, dnt, appVersion,
-                DEFAULT_GDPR, DEFAULT_GDPR_CONSENT, DEFAULT_US_PRIVACY, DEFAULT_COPPA);
+                DEFAULT_GDPR, DEFAULT_GDPR_CONSENT, DEFAULT_US_PRIVACY, DEFAULT_COPPA, null);
     }
 
     public String getBundle() {
@@ -115,5 +130,9 @@ public class DeviceInfo {
 
     public String isCoppa() {
         return coppa ? "1" : "0";
+    }
+
+    public String getUserId() {
+        return userId;
     }
 }

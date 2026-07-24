@@ -50,6 +50,11 @@ public class NativeAdUrlBuilder {
 
         builder.appendQueryParameter("w", String.valueOf(adWidth))
                .appendQueryParameter("h", String.valueOf(adHeight));
+
+        String userId = deviceInfo.getUserId();
+        if (userId != null && !userId.trim().isEmpty()) {
+            builder.appendQueryParameter("user_id", userId);
+        }
         
         return builder.build();
     }

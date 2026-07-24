@@ -5,7 +5,6 @@ import android.os.Handler;
 import android.os.Looper;
 
 import com.bidscube.sdk.BidscubeSDK;
-import com.bidscube.sdk.config.SDKConfig;
 import com.ironsource.mediationsdk.adunit.adapter.BaseAdapter;
 import com.ironsource.mediationsdk.adunit.adapter.listener.NetworkInitializationListener;
 import com.ironsource.mediationsdk.adunit.adapter.utility.AdData;
@@ -17,8 +16,8 @@ import org.jetbrains.annotations.Nullable;
 
 public class BidscubeCustomAdapter extends BaseAdapter {
 
-    private static final String ADAPTER_VERSION = "1.0.0";
-    private static final String SDK_VERSION = "1.0.0";
+    private static final String ADAPTER_VERSION = "1.0.1";
+    private static final String SDK_VERSION = "1.0.1";
     private static final long INIT_TIMEOUT_MS = 5000L;
     private static final long INIT_POLL_INTERVAL_MS = 100L;
 
@@ -31,15 +30,7 @@ public class BidscubeCustomAdapter extends BaseAdapter {
         if (listener == null) return;
 
         try {
-            if (!BidscubeSDK.isInitialized()) {
-                SDKConfig config = new SDKConfig.Builder(context.getApplicationContext())
-                        .enableLogging(false)
-                        .enableDebugMode(false)
-                        .defaultAdTimeout(30000)
-                        .defaultAdPosition("UNKNOWN")
-                        .build();
-                BidscubeSDK.initialize(context.getApplicationContext(), config);
-            }
+            BidscubeLevelPlayInitHelper.ensureInitialized(context, adData);
             notifyWhenInitialized(listener);
         } catch (Throwable throwable) {
             listener.onInitFailed(AdapterErrors.ADAPTER_ERROR_INTERNAL, throwable.getMessage());

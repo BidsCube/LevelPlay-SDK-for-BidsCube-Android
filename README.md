@@ -8,7 +8,7 @@ Android SDK for image, video, and native ads with GDPR/CCPA consent. This reposi
 ## Requirements
 
 - **Android** minSdk 24+
-- **Bidscube SDK** 1.0.0+ (`:sdk`)
+- **Bidscube SDK** 1.0.1+ (`:sdk`)
 - **LevelPlay mediation** (optional): add `com.bidscube:levelplay-bidscube-adapter` plus IronSource LevelPlay SDK on the Maven coordinate `com.unity3d.ads-mediation:mediation-sdk` (version in `gradle/libs.versions.toml`, e.g. 9.2.0)
 - Permissions: `INTERNET`, `ACCESS_NETWORK_STATE`
 - For LevelPlay: configure Bidscube **`placementId`** on the custom-network instance in the IronSource dashboard
@@ -19,23 +19,29 @@ Android SDK for image, video, and native ads with GDPR/CCPA consent. This reposi
 
 ### From Maven
 
-Assuming your project already uses `google()` and `mavenCentral()`, add:
+```kotlin
+dependencies {
+    implementation("com.bidscube:bidscube-sdk:1.0.1")
+}
+```
+
+Do **not** use `@aar` on Maven coordinates unless you also declare all transitive SDK dependencies manually.
+
+### LevelPlay mediation (native Android)
+
+Publishers normally add only:
 
 ```kotlin
-// build.gradle.kts
 dependencies {
-    implementation("com.bidscube:bidscube-sdk:1.0.0@aar")
+    implementation("com.bidscube:levelplay-bidscube-adapter:1.0.1")
 }
 ```
 
-```groovy
-// build.gradle
-dependencies {
-    implementation 'com.bidscube:bidscube-sdk:1.0.0@aar'
-}
-```
+The adapter pulls `com.bidscube:bidscube-sdk` transitively. See **`docs/LEVELPLAY_MEDIATION.md`** and **`RELEASE_STATUS.md`** for dashboard classes, load/show behavior, OpenRTB status, and clean release archives.
 
-### Local AAR
+The host app may still need IronSource LevelPlay SDK if your integration does not receive it transitively — see the adapter POM / your mediation setup.
+
+### Local AAR (direct SDK only)
 
 Build this repo: `./gradlew :sdk:assembleRelease`, then copy `sdk/build/outputs/aar/sdk-release.aar` into your app `libs/` and add:
 
@@ -51,39 +57,6 @@ In app `build.gradle.kts`: `implementation(project(":sdk"))`.
 
 ---
 
-## LevelPlay (IronSource) mediation — native Android
-
-Use this when you integrate Bidscube as a **custom network** in **LevelPlay on a native Android app** (not a game engine export path).
-
-### 1. Add dependencies
-
-```kotlin
-dependencies {
-    implementation("com.unity3d.ads-mediation:mediation-sdk:9.2.0") // IronSource LevelPlay; align with gradle/libs.versions.toml
-    implementation("com.bidscube:levelplay-bidscube-adapter:1.0.0")
-}
-```
-
-The adapter depends on `:sdk` transitively.
-
-**Versions:** published artifacts default to **1.0.0** (`com.bidscube:bidscube-sdk`, `com.bidscube:levelplay-bidscube-adapter`). Override for local builds / CI with `BidscubeVersion` and `BidscubeLevelPlayAdapterVersion`. The LevelPlay **`mediation-sdk`** version is in **`gradle/libs.versions.toml`** (key `unity-mediation-sdk`). The adapter reports to LevelPlay via `BidscubeCustomAdapter#getAdapterVersion()` (**1.0.0**).
-
-### 2. IronSource / LevelPlay dashboard
-
-- Package: `com.ironsource.adapters.custom.bidscube`
-- Base adapter class: `com.ironsource.adapters.custom.bidscube.BidscubeCustomAdapter`
-- Banner adapter class: `com.ironsource.adapters.custom.bidscube.BidscubeCustomBanner`
-- Interstitial adapter class: `com.ironsource.adapters.custom.bidscube.BidscubeCustomInterstitial`
-- Rewarded adapter class: `com.ironsource.adapters.custom.bidscube.BidscubeCustomRewardedVideo`
-- Instance parameter: `placementId`
-
-### 3. LevelPlay format behavior
-
-- Banner: adapter calls `BidscubeSDK.getImageAdView(...)` and passes the returned `View` to LevelPlay.
-- Interstitial: adapter validates availability during `loadAd` and shows via `BidscubeSDK.showImageAd(...)`.
-- Rewarded: adapter validates availability during `loadAd` and shows via `BidscubeSDK.showVideoAd(...)`.
-- Native: LevelPlay public custom adapter APIs do not expose a documented native custom-adapter base class. Use the core SDK together with LevelPlay native integration in the host app if you need native ads. Use `BidscubeSDK.loadNativeAd(...)` when you need the parsed native payload without an SDK-owned `View`.
-
 ## Initialize and consent
 
 ```java
@@ -93,6 +66,7 @@ import com.bidscube.sdk.config.SDKConfig;
 SDKConfig config = new SDKConfig.Builder(this)
         .enableLogging(true)
         .enableDebugMode(false)
+        .userId("YOUR_USER_ID") // optional — sent as user_id for postback
         .build();
 
 BidscubeSDK.initialize(this, config);
@@ -251,4 +225,4 @@ Requires **JDK 17+** and **Android SDK** (`ANDROID_HOME`).
 
 MIT. See `LICENSE`.
 
-**Version:** Bidscube Android SDK **1.0.0** · LevelPlay adapter **1.0.0** (see *LevelPlay (IronSource) mediation* above).
+**Version:** Bidscube Android SDK **1.0.1** · LevelPlay adapter **1.0.1** — see `RELEASE_STATUS.md`.
