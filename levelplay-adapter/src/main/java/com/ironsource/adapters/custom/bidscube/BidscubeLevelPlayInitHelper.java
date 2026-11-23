@@ -8,32 +8,80 @@ import com.bidscube.sdk.config.SDKConfig;
 import com.ironsource.mediationsdk.adunit.adapter.utility.AdData;
 
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 final class BidscubeLevelPlayInitHelper {
 
     private static final String TAG = "BidscubeLevelPlay";
 
+    @Nullable private static volatile String userId;
+    @Nullable private static volatile Integer gdpr;
+    @Nullable private static volatile String gdprConsent;
+    @Nullable private static volatile String usPrivacy;
+    @Nullable private static volatile Boolean coppa;
+
     private BidscubeLevelPlayInitHelper() {
     }
 
-    static void ensureInitialized(@NotNull Context context, @NotNull AdData adData) {
+    static void setUserId(@Nullable String value) {
+        userId = isBlank(value) ? null : value.trim();
         if (BidscubeSDK.isInitialized()) {
+            Log.i(TAG, "setUserId ignored; BidscubeSDK is already initialized.");
+        }
+    }
+
+    static void setConsent(
+            @Nullable Integer gdprValue,
+            @Nullable String gdprConsentValue,
+            @Nullable String usPrivacyValue,
+            @Nullable Boolean coppaValue
+    ) {
+        gdpr = gdprValue;
+        gdprConsent = isBlank(gdprConsentValue) ? null : gdprConsentValue.trim();
+        usPrivacy = isBlank(usPrivacyValue) ? null : usPrivacyValue.trim();
+        coppa = coppaValue;
+        if (BidscubeSDK.isInitialized()) {
+            Log.i(TAG, "setConsent ignored; BidscubeSDK is already initialized.");
+        }
+    }
+
+    static void ensureInitialized(@NotNull Context context, @NotNull AdData adData) {
+        BidscubeLevelPlayServerParams params = BidscubeLevelPlayServerParams.from(adData);
+        if (BidscubeSDK.isInitialized()) {
+            Log.i(TAG, "BidscubeSDK already initialized; LevelPlay will not override videoAdsEnabled or pod settings.");
+            BidscubeLevelPlayTelevision.applyPolicy(context, params.videoFullscreenPolicy, false);
             return;
         }
-        BidscubeLevelPlayServerParams params = BidscubeLevelPlayServerParams.from(adData);
-        SDKConfig config = new SDKConfig.Builder(context.getApplicationContext())
+
+        SDKConfig.Builder builder = new SDKConfig.Builder(context.getApplicationContext())
                 .enableLogging(false)
                 .enableDebugMode(false)
-                .defaultAdTimeout(30000)
-                .defaultAdPosition("UNKNOWN")
-                .build();
-        Log.i(TAG, "Initializing BidscubeSDK from LevelPlay adapter (fallback config). Prefer host app init when possible.");
-        if (params.hasReservedOpenRtbParams
-                || params.requestAuthority != null
-                || params.sspHost != null
-                || params.statsAuthority != null) {
-            Log.d(TAG, "Reserved / future server params present on init AdData; not applied in this SDK version.");
+                .videoAdsEnabled(true)
+                .defaultAdPosition("FULL_SCREEN");
+
+        if (userId != null) {
+            builder.userId(userId);
         }
-        BidscubeSDK.initialize(context.getApplicationContext(), config);
+        if (gdpr != null) {
+            builder.gdpr(gdpr);
+        }
+        if (gdprConsent != null) {
+            builder.gdprConsent(gdprConsent);
+        }
+        if (usPrivacy != null) {
+            builder.usPrivacy(usPrivacy);
+        }
+        if (coppa != null) {
+            builder.coppa(coppa);
+        }
+        params.applyTo(builder);
+
+        Log.i(TAG, "Initializing BidscubeSDK from LevelPlay adapter (videoAdsEnabled=true).");
+        BidscubeSDK.initialize(context.getApplicationContext(), builder.build());
+        BidscubeLevelPlayTelevision.applyPolicy(context, params.videoFullscreenPolicy, true);
+    }
+
+    private static boolean isBlank(@Nullable String value) {
+        return value == null || value.trim().isEmpty();
     }
 }

@@ -1,16 +1,12 @@
 package com.bidscube.sdk;
 
-import android.app.Activity;
 import android.content.Context;
 import android.view.View;
-
-import androidx.annotation.OptIn;
-import androidx.media3.common.util.UnstableApi;
 
 import com.bidscube.sdk.config.SDKConfig;
 import com.bidscube.sdk.interfaces.AdCallback;
 import com.bidscube.sdk.interfaces.ConsentCallback;
-import com.bidscube.sdk.interfaces.NativeAdLoadCallback;
+import com.bidscube.sdk.interfaces.IBidscubeSDK;
 import com.bidscube.sdk.models.enums.AdPosition;
 import com.bidscube.sdk.utils.SDKLogger;
 
@@ -22,7 +18,7 @@ import com.bidscube.sdk.utils.SDKLogger;
 public class BidscubeSDK {
 
     private static final String TAG = "BidscubeSDK";
-    private static BidscubeSDKImpl sdkInstance;
+    private static IBidscubeSDK sdkInstance;
 
     /**
      * Initialize the SDK with required parameters
@@ -30,7 +26,6 @@ public class BidscubeSDK {
      * @param context Application context
      * @param config  SDK configuration object
      */
-    @OptIn(markerClass = UnstableApi.class)
     public static void initialize(Context context, SDKConfig config) {
         if (sdkInstance != null) {
             SDKLogger.w(TAG, "SDK already initialized");
@@ -48,11 +43,13 @@ public class BidscubeSDK {
     }
 
     /**
-     * Updates the current Activity used for UI-bound ad rendering.
+     * Activity used to present fullscreen ads. Initialization may use the application
+     * context; call this with the foreground activity before show.
      */
-    public static void setActivity(Activity activity) {
-        checkInitialization();
-        sdkInstance.setActivity(activity);
+    public static void setActivity(android.app.Activity activity) {
+        if (sdkInstance instanceof BidscubeSDKImpl) {
+            ((BidscubeSDKImpl) sdkInstance).setActivity(activity);
+        }
     }
 
     /**
@@ -75,6 +72,48 @@ public class BidscubeSDK {
     public static void showVideoAd(String placementId, AdCallback callback) {
         checkInitialization();
         sdkInstance.showVideoAd(placementId, callback);
+    }
+
+    /**
+     * Interstitial VAST (same as {@link #showVideoAd(String, AdCallback)}; no reward).
+     */
+    public static void showInterstitialVideoAd(String placementId, AdCallback callback) {
+        checkInitialization();
+        sdkInstance.showInterstitialVideoAd(placementId, callback);
+    }
+
+    /**
+     * Rewarded VAST; reward only after full completion.
+     */
+    public static void showRewardedVideoAd(String placementId, AdCallback callback) {
+        checkInitialization();
+        sdkInstance.showRewardedVideoAd(placementId, callback);
+    }
+
+    /**
+     * Debug-only: present inline VAST as rewarded through the same {@code AdDisplayManager}
+     * dialog path as {@link #showRewardedVideoAd(String, AdCallback)}.
+     * Requires {@link com.bidscube.sdk.config.SDKConfig.Builder#enableDebugMode(boolean)}.
+     */
+    public static void debugPresentRewardedVast(
+            android.app.Activity activity,
+            String placementId,
+            String vastXml,
+            AdCallback callback) {
+        checkInitialization();
+        sdkInstance.debugPresentRewardedVast(activity, placementId, vastXml, callback);
+    }
+
+    /**
+     * Debug-only: present inline VAST as interstitial through the production dialog path.
+     */
+    public static void debugPresentInterstitialVast(
+            android.app.Activity activity,
+            String placementId,
+            String vastXml,
+            AdCallback callback) {
+        checkInitialization();
+        sdkInstance.debugPresentInterstitialVast(activity, placementId, vastXml, callback);
     }
 
     /**
@@ -125,6 +164,14 @@ public class BidscubeSDK {
     }
 
     /**
+     * Outstream / in-feed video ad view with viewability-based autoplay.
+     */
+    public static View getOutstreamVideoAdView(String placementId, AdCallback callback) {
+        checkInitialization();
+        return sdkInstance.getOutstreamVideoAdView(placementId, callback);
+    }
+
+    /**
      * Get native ad view for integration into layouts (no dialog)
      *
      * @param placementId Ad placement ID
@@ -137,17 +184,6 @@ public class BidscubeSDK {
     }
 
     /**
-     * Load a native ad payload without creating a View.
-     *
-     * @param placementId Ad placement ID
-     * @param callback    Callback for the parsed native payload
-     */
-    public static void loadNativeAd(String placementId, NativeAdLoadCallback callback) {
-        checkInitialization();
-        sdkInstance.loadNativeAd(placementId, callback);
-    }
-
-    /**
      * Set ad position for windowed ads
      *
      * @param position Ad position (ABOVE_THE_FOLD, BELOW_THE_FOLD, HEADER, FOOTER,
@@ -156,6 +192,18 @@ public class BidscubeSDK {
     public static void setAdPosition(AdPosition position) {
         checkInitialization();
         sdkInstance.setAdPosition(position);
+    }
+
+    /**
+     * QA / host override for video dialog mode (fullscreen vs windowed).
+     * Default is {@link com.bidscube.sdk.video.VideoUiDefaults.FullscreenPolicy#AUTO}.
+     */
+    public static void setVideoFullscreenPolicy(com.bidscube.sdk.video.VideoUiDefaults.FullscreenPolicy policy) {
+        com.bidscube.sdk.video.VideoUiDefaults.setFullscreenPolicy(policy);
+    }
+
+    public static com.bidscube.sdk.video.VideoUiDefaults.FullscreenPolicy getVideoFullscreenPolicy() {
+        return com.bidscube.sdk.video.VideoUiDefaults.getFullscreenPolicy();
     }
 
     /**
@@ -285,22 +333,6 @@ public class BidscubeSDK {
     public static void enableConsentDebugMode(String deviceId) {
         checkInitialization();
         sdkInstance.enableConsentDebugMode(deviceId);
-    }
-
-    /**
-     * Update publisher user id after initialization. Sent as {@code user_id} on ad requests for postback.
-     */
-    public static void setUserId(String userId) {
-        checkInitialization();
-        sdkInstance.setUserId(userId);
-    }
-
-    /**
-     * Current publisher user id, or null if unset.
-     */
-    public static String getUserId() {
-        checkInitialization();
-        return sdkInstance.getUserId();
     }
 
     private static void checkInitialization() {

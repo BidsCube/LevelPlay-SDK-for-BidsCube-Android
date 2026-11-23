@@ -6,19 +6,21 @@ import android.content.Context;
 import android.view.View;
 import android.widget.TextView;
 
-import androidx.media3.common.util.UnstableApi;
-
 import com.bidscube.sdk.config.SDKConfig;
 import com.bidscube.sdk.consent.ConsentManager;
 import com.bidscube.sdk.device.providers.DeviceInfoProvider;
 import com.bidscube.sdk.interfaces.AdCallback;
 import com.bidscube.sdk.interfaces.ConsentCallback;
-import com.bidscube.sdk.interfaces.NativeAdLoadCallback;
+import com.bidscube.sdk.interfaces.IBidscubeSDK;
 import com.bidscube.sdk.models.DeviceInfo;
 import com.bidscube.sdk.models.enums.AdPosition;
 import com.bidscube.sdk.ads.ImageAdType;
-import com.bidscube.sdk.ads.VideoAdType;
 import com.bidscube.sdk.ads.NativeAdType;
+import com.bidscube.sdk.ads.VideoAdFormat;
+import com.bidscube.sdk.ads.VideoAdType;
+import com.bidscube.sdk.openrtb.VideoPodConfig;
+import com.bidscube.sdk.view.VideoAdPlayerFactory;
+import com.bidscube.sdk.view.ImaSdkBootstrap;
 import com.bidscube.sdk.utils.SDKLogger;
 
 /**
@@ -26,12 +28,24 @@ import com.bidscube.sdk.utils.SDKLogger;
  * This class handles all ad operations and provides a clean interface for
  * external applications
  */
-@UnstableApi
-class BidscubeSDKImpl {
+public class BidscubeSDKImpl implements IBidscubeSDK {
 
     private static final String TAG = "BidscubeSDKImpl";
 
+    private static final int ERROR_VIDEO_ADS_DISABLED = -2;
+
+    /** Video APIs used from the liteNoVideo artifact (no IMA / Media3 on classpath). */
+    public static final int ERROR_VIDEO_UNSUPPORTED = -3;
+
+    private static final String MSG_VIDEO_ADS_DISABLED =
+            "Video ads are disabled in SDKConfig (videoAdsEnabled=false). "
+                    + "Use SDKConfig.Builder.videoAdsEnabled(true) to enable VAST/IMA playback.";
+
+    private static final String MSG_VIDEO_UNSUPPORTED =
+            "Video ads are not supported in liteNoVideo artifact";
+
     private Context context;
+    private volatile Activity hostActivity;
     private SDKConfig config;
     private DeviceInfo deviceInfo;
     private AdDisplayManager adDisplayManager;
@@ -39,6 +53,21 @@ class BidscubeSDKImpl {
     private ConsentManager consentManager;
     private boolean isInitialized = false;
 
+    /**
+     * Binds the activity used for fullscreen dialogs. Safe to call after initialize;
+     * the display manager is updated immediately when it already exists.
+     */
+    public void setActivity(Activity activity) {
+        if (activity == null) {
+            return;
+        }
+        this.hostActivity = activity;
+        if (adDisplayManager != null) {
+            adDisplayManager.setHostContext(activity);
+        }
+    }
+
+    @Override
     public void initialize(Context context, SDKConfig config) {
         if (isInitialized) {
             SDKLogger.w(TAG, "SDK already initialized");
@@ -52,6 +81,10 @@ class BidscubeSDKImpl {
         SDKLogger.setLoggingEnabled(config.isEnableLogging());
         SDKLogger.setDefaultTag(TAG);
 
+        if (config.isVideoAdsEnabled()) {
+            ImaSdkBootstrap.initialize(context);
+        }
+
         try {
 
             deviceInfoProvider = new DeviceInfoProvider(context, config);
@@ -60,7 +93,14 @@ class BidscubeSDKImpl {
             deviceInfoProvider.getDeviceInfoAsync(deviceInfo -> {
                 this.deviceInfo = deviceInfo;
 
-                this.adDisplayManager = new AdDisplayManager(context, deviceInfo);
+                Context displayContext = hostActivity != null ? hostActivity : context;
+                this.adDisplayManager = new AdDisplayManager(
+                        displayContext,
+                        deviceInfo,
+                        config.getVideoPlayerProvider(),
+                        config.isVideoAdsEnabled(),
+                        config.isAutoClose(),
+                        VideoPodConfig.fromSdkConfig(config));
 
                 this.isInitialized = true;
                 SDKLogger.d(TAG, "SDK initialized successfully");
@@ -77,12 +117,7 @@ class BidscubeSDKImpl {
         }
     }
 
-    public void setActivity(Activity activity) {
-        if (adDisplayManager != null) {
-            adDisplayManager.setActivity(activity);
-        }
-    }
-
+    @Override
     public void showImageAd(String placementId, AdCallback callback) {
         checkInitialization();
         if (callback != null)
@@ -93,6 +128,12 @@ class BidscubeSDKImpl {
             String url = imageAdType.buildRequestUrl(deviceInfo).toString();
 
             adDisplayManager.showImageAdWithResponsePosition(placementId, url, callback);
+
+            if (callback != null) {
+                callback.onAdLoaded(placementId);
+                callback.onAdDisplayed(placementId);
+            }
+
         } catch (Exception e) {
             SDKLogger.e(TAG, "Failed to show image ad: " + e.getMessage(), e);
             if (callback != null) {
@@ -101,30 +142,128 @@ class BidscubeSDKImpl {
         }
     }
 
+    @Override
     public void showVideoAd(String placementId, AdCallback callback) {
+        showInterstitialVideoAd(placementId, callback);
+    }
+
+    @Override
+    public void showInterstitialVideoAd(String placementId, AdCallback callback) {
+        showVideoInternal(placementId, callback, VideoAdFormat.INTERSTITIAL);
+    }
+
+    @Override
+    public void showRewardedVideoAd(String placementId, AdCallback callback) {
+        showVideoInternal(placementId, callback, VideoAdFormat.REWARDED);
+    }
+
+    @Override
+    public void debugPresentRewardedVast(
+            android.app.Activity activity,
+            String placementId,
+            String vastXml,
+            AdCallback callback) {
+        debugPresentVast(activity, placementId, vastXml, VideoAdFormat.REWARDED, callback);
+    }
+
+    @Override
+    public void debugPresentInterstitialVast(
+            android.app.Activity activity,
+            String placementId,
+            String vastXml,
+            AdCallback callback) {
+        debugPresentVast(activity, placementId, vastXml, VideoAdFormat.INTERSTITIAL, callback);
+    }
+
+    private void debugPresentVast(
+            android.app.Activity activity,
+            String placementId,
+            String vastXml,
+            VideoAdFormat format,
+            AdCallback callback) {
         checkInitialization();
-        if (callback != null)
-            callback.onAdLoading(placementId);
+        if (callback == null) {
+            return;
+        }
+        if (config == null || !config.isEnableDebugMode()) {
+            callback.onAdFailed(placementId, -1, "debugPresentVast requires enableDebugMode(true)");
+            return;
+        }
+        if (!config.isVideoAdsEnabled() || !VideoAdPlayerFactory.isVideoSupported()) {
+            callback.onAdFailed(placementId, ERROR_VIDEO_UNSUPPORTED, MSG_VIDEO_UNSUPPORTED);
+            return;
+        }
+        callback.onAdLoading(placementId);
+        callback.onAdLoaded(placementId);
+        adDisplayManager.presentInlineVastDebug(placementId, vastXml, format, callback, activity);
+    }
+
+    private void showVideoInternal(String placementId, AdCallback callback, VideoAdFormat format) {
+        checkInitialization();
+        if (callback == null) {
+            return;
+        }
+        if (!config.isVideoAdsEnabled()) {
+            SDKLogger.w(TAG, MSG_VIDEO_ADS_DISABLED);
+            callback.onAdFailed(placementId, ERROR_VIDEO_ADS_DISABLED, MSG_VIDEO_ADS_DISABLED);
+            return;
+        }
+        if (!VideoAdPlayerFactory.isVideoSupported()) {
+            SDKLogger.w(TAG, MSG_VIDEO_UNSUPPORTED);
+            callback.onAdFailed(placementId, ERROR_VIDEO_UNSUPPORTED, MSG_VIDEO_UNSUPPORTED);
+            return;
+        }
+        callback.onAdLoading(placementId);
 
         try {
             VideoAdType videoAdType = new VideoAdType(placementId);
             String url = videoAdType.buildRequestUrl(deviceInfo).toString();
 
-            adDisplayManager.showVideoAdWithResponsePosition(placementId, url, callback);
+            adDisplayManager.showVideoAdWithResponsePosition(placementId, url, format, callback);
+
         } catch (Exception e) {
             SDKLogger.e(TAG, "Failed to show video ad: " + e.getMessage(), e);
+            callback.onAdFailed(placementId, -1, "Failed to show video ad: " + e.getMessage());
+        }
+    }
+
+    @Override
+    public void showSkippableVideoAd(String placementId, AdCallback callback) {
+        checkInitialization();
+        if (!config.isVideoAdsEnabled()) {
+            SDKLogger.w(TAG, MSG_VIDEO_ADS_DISABLED);
             if (callback != null) {
-                callback.onAdFailed(placementId, -1, "Failed to show video ad: " + e.getMessage());
+                callback.onAdFailed(placementId, ERROR_VIDEO_ADS_DISABLED, MSG_VIDEO_ADS_DISABLED);
+            }
+            return;
+        }
+        if (callback != null) {
+            callback.onAdLoading(placementId);
+        }
+
+        try {
+
+            AdPosition effectivePosition = adDisplayManager.getEffectiveAdPosition();
+            boolean shouldShowFullScreen = shouldShowFullScreen(effectivePosition);
+
+            if (shouldShowFullScreen) {
+                adDisplayManager.showSkippableVideoAdFullScreen(placementId);
+            } else {
+                adDisplayManager.showSkippableVideoAdFullScreen(placementId);
+                //adDisplayManager.showSkippableVideoAdWindowed(installButtonText);
+            }
+
+            // Test / file-based flow: callbacks are not wired to IMA lifecycle here.
+
+        } catch (Exception e) {
+            SDKLogger.e(TAG, "Failed to show skippable video ad: " + e.getMessage(), e);
+            if (callback != null) {
+                callback.onAdFailed(placementId, -1, "Failed to show skippable video ad: " + e.getMessage());
             }
         }
     }
 
-    @Deprecated
-    public void showSkippableVideoAd(String placementId, AdCallback callback) {
-        // Delegates to standard video ad; use showVideoAd for new code.
-        showVideoAd(placementId, callback);
-    }
-
+    @Override
     public void showNativeAd(String placementId, AdCallback callback) {
         checkInitialization();
         if (callback != null)
@@ -133,7 +272,21 @@ class BidscubeSDKImpl {
         try {
             NativeAdType nativeAdType = new NativeAdType(placementId);
             String url = nativeAdType.buildRequestUrl(deviceInfo).toString();
-            adDisplayManager.showNativeAdWithResponsePosition(placementId, url, callback);
+
+            // Determine display mode based on response position
+            AdPosition effectivePosition = adDisplayManager.getEffectiveAdPosition();
+            boolean shouldShowFullScreen = shouldShowFullScreen(effectivePosition);
+
+            if (shouldShowFullScreen) {
+                adDisplayManager.showAdNativeFullScreenFromUrl(placementId, url, callback);
+            } else {
+                adDisplayManager.showAdNativeWindowedFromUrl(placementId, url, callback);
+            }
+
+            if (callback != null) {
+                callback.onAdLoaded(placementId);
+                callback.onAdDisplayed(placementId);
+            }
 
         } catch (Exception e) {
             SDKLogger.e(TAG, "Failed to show native ad: " + e.getMessage(), e);
@@ -143,6 +296,29 @@ class BidscubeSDKImpl {
         }
     }
 
+    /**
+     * Determine if ad should be shown in full screen based on position
+     *
+     * @param position Ad position from response
+     * @return true if should show full screen, false for windowed
+     */
+    private boolean shouldShowFullScreen(AdPosition position) {
+        switch (position) {
+            case FULL_SCREEN:
+                return true;
+            case UNKNOWN:
+            case ABOVE_THE_FOLD:
+            case BELOW_THE_FOLD:
+            case HEADER:
+            case FOOTER:
+            case SIDEBAR:
+            case MAYBE_DEPENDING_ON_SCREEN_SIZE:
+            default:
+                return false;
+        }
+    }
+
+    @Override
     public View getImageAdView(String placementId, AdCallback callback) {
         checkInitialization();
         if (callback != null)
@@ -152,7 +328,14 @@ class BidscubeSDKImpl {
             ImageAdType imageAdType = new ImageAdType(placementId);
             String url = imageAdType.buildRequestUrl(deviceInfo).toString();
 
-            return adDisplayManager.getImageAdView(placementId, url, callback);
+            View adView = adDisplayManager.getImageAdView(placementId, url, callback);
+
+            if (callback != null) {
+                callback.onAdLoaded(placementId);
+                callback.onAdDisplayed(placementId);
+            }
+
+            return adView;
 
         } catch (Exception e) {
             SDKLogger.e(TAG, "Failed to get image ad view: " + e.getMessage(), e);
@@ -163,16 +346,31 @@ class BidscubeSDKImpl {
         }
     }
 
+    @Override
     public View getVideoAdView(String placementId, AdCallback callback) {
         checkInitialization();
-        if (callback != null)
+        if (!config.isVideoAdsEnabled()) {
+            SDKLogger.w(TAG, MSG_VIDEO_ADS_DISABLED);
+            if (callback != null) {
+                callback.onAdFailed(placementId, ERROR_VIDEO_ADS_DISABLED, MSG_VIDEO_ADS_DISABLED);
+            }
+            return createErrorView(MSG_VIDEO_ADS_DISABLED);
+        }
+        if (!VideoAdPlayerFactory.isVideoSupported()) {
+            if (callback != null) {
+                callback.onAdFailed(placementId, ERROR_VIDEO_UNSUPPORTED, MSG_VIDEO_UNSUPPORTED);
+            }
+            return createErrorView(MSG_VIDEO_UNSUPPORTED);
+        }
+        if (callback != null) {
             callback.onAdLoading(placementId);
+        }
 
         try {
             VideoAdType videoAdType = new VideoAdType(placementId);
             String url = videoAdType.buildRequestUrl(deviceInfo).toString();
 
-            return adDisplayManager.getVideoAdView(placementId, url, callback);
+            return adDisplayManager.getVideoAdView(placementId, url, VideoAdFormat.INTERSTITIAL, callback);
 
         } catch (Exception e) {
             SDKLogger.e(TAG, "Failed to get video ad view: " + e.getMessage(), e);
@@ -183,6 +381,38 @@ class BidscubeSDKImpl {
         }
     }
 
+    @Override
+    public View getOutstreamVideoAdView(String placementId, AdCallback callback) {
+        checkInitialization();
+        if (!config.isVideoAdsEnabled()) {
+            if (callback != null) {
+                callback.onAdFailed(placementId, ERROR_VIDEO_ADS_DISABLED, MSG_VIDEO_ADS_DISABLED);
+            }
+            return createErrorView(MSG_VIDEO_ADS_DISABLED);
+        }
+        if (!VideoAdPlayerFactory.isVideoSupported()) {
+            if (callback != null) {
+                callback.onAdFailed(placementId, ERROR_VIDEO_UNSUPPORTED, MSG_VIDEO_UNSUPPORTED);
+            }
+            return createErrorView(MSG_VIDEO_UNSUPPORTED);
+        }
+        if (callback != null) {
+            callback.onAdLoading(placementId);
+        }
+        try {
+            VideoAdType videoAdType = new VideoAdType(placementId);
+            String url = videoAdType.buildRequestUrl(deviceInfo).toString();
+            return adDisplayManager.getOutstreamVideoAdView(placementId, url, callback);
+        } catch (Exception e) {
+            SDKLogger.e(TAG, "Failed to get outstream video ad view: " + e.getMessage(), e);
+            if (callback != null) {
+                callback.onAdFailed(placementId, -1, "Failed to get outstream video ad view: " + e.getMessage());
+            }
+            return createErrorView("Failed to load outstream video ad: " + e.getMessage());
+        }
+    }
+
+    @Override
     public View getNativeAdView(String placementId, AdCallback callback) {
         checkInitialization();
         if (callback != null)
@@ -192,7 +422,14 @@ class BidscubeSDKImpl {
             NativeAdType nativeAdType = new NativeAdType(placementId);
             String url = nativeAdType.buildRequestUrl(deviceInfo).toString();
 
-            return adDisplayManager.getNativeAdView(placementId, url, callback);
+            View adView = adDisplayManager.getNativeAdView(placementId, url, callback);
+
+            if (callback != null) {
+                callback.onAdLoaded(placementId);
+                callback.onAdDisplayed(placementId);
+            }
+
+            return adView;
 
         } catch (Exception e) {
             SDKLogger.e(TAG, "Failed to get native ad view: " + e.getMessage(), e);
@@ -203,22 +440,7 @@ class BidscubeSDKImpl {
         }
     }
 
-    public void loadNativeAd(String placementId, NativeAdLoadCallback callback) {
-        checkInitialization();
-
-        try {
-            NativeAdType nativeAdType = new NativeAdType(placementId);
-            String url = nativeAdType.buildRequestUrl(deviceInfo).toString();
-
-            adDisplayManager.loadNativeAdPayload(placementId, url, callback);
-        } catch (Exception e) {
-            SDKLogger.e(TAG, "Failed to load native ad payload: " + e.getMessage(), e);
-            if (callback != null) {
-                callback.onNativeAdFailed(placementId, -1, "Failed to load native ad payload: " + e.getMessage());
-            }
-        }
-    }
-
+    @Override
     public void setAdPosition(AdPosition position) {
         checkInitialization();
         if (adDisplayManager != null) {
@@ -227,6 +449,7 @@ class BidscubeSDKImpl {
         }
     }
 
+    @Override
     public AdPosition getCurrentAdPosition() {
         checkInitialization();
         if (adDisplayManager != null) {
@@ -235,6 +458,7 @@ class BidscubeSDKImpl {
         return AdPosition.UNKNOWN;
     }
 
+    @Override
     public AdPosition getEffectiveAdPosition() {
         if (adDisplayManager != null) {
             return adDisplayManager.getEffectiveAdPosition();
@@ -242,6 +466,7 @@ class BidscubeSDKImpl {
         return AdPosition.UNKNOWN;
     }
 
+    @Override
     public AdPosition getResponseAdPosition() {
         if (adDisplayManager != null) {
             return adDisplayManager.getResponseAdPosition();
@@ -249,6 +474,7 @@ class BidscubeSDKImpl {
         return AdPosition.UNKNOWN;
     }
 
+    @Override
     public void cleanup() {
         if (adDisplayManager != null) {
             adDisplayManager.cleanup();
@@ -257,10 +483,12 @@ class BidscubeSDKImpl {
         SDKLogger.d(TAG, "SDK cleaned up");
     }
 
+    @Override
     public boolean isInitialized() {
         return isInitialized;
     }
 
+    @Override
     public void requestConsentInfoUpdate(ConsentCallback callback) {
         checkInitialization();
         if (context instanceof Activity) {
@@ -280,6 +508,7 @@ class BidscubeSDKImpl {
         }
     }
 
+    @Override
     public void showConsentForm(ConsentCallback callback) {
         checkInitialization();
         if (context instanceof Activity) {
@@ -299,29 +528,35 @@ class BidscubeSDKImpl {
         }
     }
 
+    @Override
     public boolean isConsentRequired() {
         return false;
     }
 
+    @Override
     public boolean hasAdsConsent() {
         return false;
     }
 
+    @Override
     public boolean hasAnalyticsConsent() {
         return false;
     }
 
+    @Override
     public String getConsentStatusSummary() {
         checkInitialization();
         return consentManager.getConsentSummary();
     }
 
+    @Override
     public void resetConsent() {
         checkInitialization();
         consentManager.resetConsent();
         SDKLogger.d(TAG, "Consent information reset");
     }
 
+    @Override
     public void enableConsentDebugMode(String deviceId) {
         checkInitialization();
         SDKLogger.d(TAG, "Consent debug mode enabled for device: " + deviceId);
@@ -366,23 +601,5 @@ class BidscubeSDKImpl {
 
     public void setConfig(SDKConfig config) {
         this.config = config;
-    }
-
-    /**
-     * Update publisher user id after init. Sent as {@code user_id} on subsequent ad requests.
-     */
-    public void setUserId(String userId) {
-        String normalized = userId == null || userId.trim().isEmpty() ? null : userId.trim();
-        if (deviceInfo != null) {
-            deviceInfo = deviceInfo.withUserId(normalized);
-            if (adDisplayManager != null) {
-                adDisplayManager = new AdDisplayManager(context, deviceInfo);
-            }
-        }
-        SDKLogger.d(TAG, "user_id updated: " + (normalized != null));
-    }
-
-    public String getUserId() {
-        return deviceInfo != null ? deviceInfo.getUserId() : null;
     }
 }

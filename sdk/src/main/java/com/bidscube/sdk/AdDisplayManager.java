@@ -6,8 +6,6 @@ import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
 import android.net.Uri;
-import android.os.Handler;
-import android.os.Looper;
 import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -19,13 +17,13 @@ import android.webkit.WebView;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.VideoView;
 
-import androidx.media3.common.util.UnstableApi;
-
 import com.bidscube.sdk.ads.AdType;
+import com.bidscube.sdk.ads.VideoAdFormat;
 import com.bidscube.sdk.ads.VideoAdType;
 import com.bidscube.sdk.interfaces.AdCallback;
 import com.bidscube.sdk.models.AdRenderContext;
@@ -37,21 +35,44 @@ import com.bidscube.sdk.models.natives.NativeAd;
 import com.bidscube.sdk.network.BidscubeCallback;
 import com.bidscube.sdk.network.BidscubeResponse;
 import com.bidscube.sdk.network.NativeAdParser;
+import com.bidscube.sdk.utils.AdmPayloadUtils;
 import com.bidscube.sdk.utils.VastParser;
+import com.bidscube.sdk.models.video.VastCompanion;
+import com.bidscube.sdk.models.video.VideoPlaybackPlan;
+import com.bidscube.sdk.models.video.VideoPlaybackPlanType;
+import com.bidscube.sdk.openrtb.VideoPodResponseResolver;
+import com.bidscube.sdk.openrtb.VideoPodConfig;
+import com.bidscube.sdk.utils.VideoPlaybackPlanBuilder;
+import com.bidscube.sdk.config.VideoPlayerProvider;
 import com.bidscube.sdk.utils.SDKLogger;
+import com.bidscube.sdk.video.PostVideoPolicy;
+import com.bidscube.sdk.video.RewardState;
+import com.bidscube.sdk.video.VideoUiDefaults;
 import com.bidscube.sdk.view.BannerViewFactory;
-import com.bidscube.sdk.view.IMAPlayerHandler;
+import com.bidscube.sdk.view.BidscubeVideoAdPlayer;
+import com.bidscube.sdk.view.ImaNativeSkipBlocker;
+import com.bidscube.sdk.view.VideoDialogRemoteUx;
+import com.bidscube.sdk.view.VideoInterstitialOverlay;
+import com.bidscube.sdk.view.VideoInterstitialUiHelper;
+import com.bidscube.sdk.view.OutstreamAdViewFactory;
+import com.bidscube.sdk.view.VideoAdPlayerFactory;
+import com.bidscube.sdk.view.VideoExperienceHelper;
 import com.bidscube.sdk.view.NativeAdView;
 import com.bidscube.sdk.view.NativeAdBinder;
 import com.bumptech.glide.Glide;
 import com.google.android.material.imageview.ShapeableImageView;
 import com.google.android.material.shape.CornerFamily;
 
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.lang.reflect.Field;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.Objects;
-import java.lang.ref.WeakReference;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -72,65 +93,78 @@ import java.util.regex.Pattern;
  * - Video Ads: showVideoAdWindowedInternal()
  * - Native Ads: showNativeAdWindowed()
  */
-@UnstableApi
-class AdDisplayManager {
+public class AdDisplayManager {
 
     private static final String TAG = "AdDisplayManager";
-    private final Context context;
+
+    private static final int ERROR_VIDEO_ADS_DISABLED = -2;
+    private static final int ERROR_VIDEO_UNSUPPORTED = -3;
+
+    private static final String MSG_VIDEO_ADS_DISABLED =
+            "Video ads are disabled in SDKConfig (videoAdsEnabled=false). "
+                    + "Use SDKConfig.Builder.videoAdsEnabled(true) to enable VAST/IMA playback.";
+    private static final String MSG_VIDEO_UNSUPPORTED =
+            "Video ads are not supported in liteNoVideo artifact";
+
+    private enum VideoSessionEnd {
+        NONE,
+        COMPLETED,
+        SKIPPED,
+        FAILED
+    }
+
+    private Context context;
     private final DeviceInfo deviceInfo;
-    private final Handler mainHandler = new Handler(Looper.getMainLooper());
-    private WeakReference<Activity> activityRef;
+    private final VideoPlayerProvider videoPlayerProvider;
+    private final boolean videoAdsEnabled;
+    private final boolean autoClose;
 
     private WebView currentBanner = null;
-    private IMAPlayerHandler currentVideoPlayer = null;
+    private BidscubeVideoAdPlayer currentVideoPlayer = null;
     private NativeAdView currentNativeAd = null;
 
     private FrameLayout overlayContainer;
 
-    private AdPosition currentAdPosition = AdPosition.UNKNOWN;
+    private AdPosition currentAdPosition = AdPosition.FULL_SCREEN;
     private AdPosition responseAdPosition = AdPosition.UNKNOWN;
+    private final VideoPodConfig videoPodConfig;
 
-    AdDisplayManager(Context context, DeviceInfo deviceInfo) {
-        Context appContext = context.getApplicationContext();
-        this.context = appContext != null ? appContext : context;
+    public AdDisplayManager(Context context, DeviceInfo deviceInfo, VideoPlayerProvider videoPlayerProvider,
+            boolean videoAdsEnabled, VideoPodConfig videoPodConfig) {
+        this(context, deviceInfo, videoPlayerProvider, videoAdsEnabled, false, videoPodConfig);
+    }
+
+    public AdDisplayManager(Context context, DeviceInfo deviceInfo, VideoPlayerProvider videoPlayerProvider,
+            boolean videoAdsEnabled, boolean autoClose, VideoPodConfig videoPodConfig) {
+        this.context = context;
         this.deviceInfo = deviceInfo;
-        setActivity(extractActivity(context));
+        this.videoPlayerProvider = videoPlayerProvider;
+        this.videoAdsEnabled = videoAdsEnabled;
+        this.autoClose = autoClose;
+        this.videoPodConfig = videoPodConfig != null ? videoPodConfig : VideoPodConfig.defaults();
     }
 
-    public void setActivity(Activity activity) {
-        if (activity != null) {
-            this.activityRef = new WeakReference<>(activity);
+    /**
+     * LevelPlay shows fullscreen ads on the activity that is current at show time,
+     * which is not the context passed to {@code initialize}.
+     */
+    public void setHostContext(Context hostContext) {
+        if (hostContext != null) {
+            this.context = hostContext;
         }
     }
 
-    private void runOnUiThread(Runnable runnable) {
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            runnable.run();
-        } else {
-            mainHandler.post(runnable);
-        }
-    }
-
-    private Activity extractActivity(Context sourceContext) {
-        if (sourceContext == null) return null;
-        if (sourceContext instanceof Activity) return (Activity) sourceContext;
-        android.content.Context ctx = sourceContext;
+    // Try to resolve an Activity from the provided Context by unwrapping ContextWrappers.
+    private Activity resolveActivityContext() {
+        if (context == null) return null;
+        if (context instanceof Activity) return (Activity) context;
+        android.content.Context ctx = context;
         while (ctx instanceof android.content.ContextWrapper) {
             if (ctx instanceof Activity) return (Activity) ctx;
             ctx = ((android.content.ContextWrapper) ctx).getBaseContext();
             if (ctx == null) break;
         }
         return null;
-    }
-
-    private Activity resolveActivityContext() {
-        if (activityRef != null) {
-            Activity activity = activityRef.get();
-            if (activity != null) {
-                return activity;
-            }
-        }
-        return extractActivity(context);
     }
 
     /**
@@ -204,7 +238,8 @@ class AdDisplayManager {
     private String sanitizeAdm(String adm) {
         if (adm == null) return null;
 
-        String current = adm;
+        String current = AdmPayloadUtils.unwrapJsonAdmEnvelope(adm);
+        current = AdmPayloadUtils.decodeLiteralUnicodeEscapes(current);
         // Try up to a few iterations to peel nested document.write wrappers
         for (int iter = 0; iter < 5; iter++) {
             String trimmed = current.trim();
@@ -289,6 +324,13 @@ class AdDisplayManager {
                 break;
             }
         }
+
+        current = AdmPayloadUtils.extractEmbeddedAdmJsonFromCreative(current);
+        current = AdmPayloadUtils.extractEmbeddedAdmJsonFromCreative(current);
+        current = AdmPayloadUtils.decodeLiteralUnicodeEscapes(current);
+
+        current = AdmPayloadUtils.stripInterTagJsonTextJunk(current);
+        current = AdmPayloadUtils.stripTrailingJsonCloseAfterHtml(current);
 
         return current;
     }
@@ -380,7 +422,7 @@ class AdDisplayManager {
     /**
      * Configures video player for full screen display
      */
-    private void configureVideoPlayerForFullScreen(IMAPlayerHandler videoPlayer) {
+    private void configureVideoPlayerForFullScreen(BidscubeVideoAdPlayer videoPlayer) {
         try {
 
             Field videoViewField = videoPlayer.getClass().getDeclaredField("videoView");
@@ -430,39 +472,6 @@ class AdDisplayManager {
         }
     }
 
-    private void removeOverlayFromParent() {
-        if (overlayContainer != null && overlayContainer.getParent() instanceof ViewGroup) {
-            ((ViewGroup) overlayContainer.getParent()).removeView(overlayContainer);
-        }
-        overlayContainer = null;
-    }
-
-    private ImageButton createOverlayCloseButton(String placementId, AdCallback callback) {
-        ImageButton closeButton = new ImageButton(resolveActivityContext() != null ? resolveActivityContext() : context);
-        closeButton.setImageResource(android.R.drawable.ic_menu_close_clear_cancel);
-        closeButton.setBackgroundColor(0xAA000000);
-        closeButton.setColorFilter(Color.WHITE);
-        int size = (int) TypedValue.applyDimension(
-                TypedValue.COMPLEX_UNIT_DIP, 40, context.getResources().getDisplayMetrics());
-        int margin = (int) TypedValue.applyDimension(
-                TypedValue.COMPLEX_UNIT_DIP, 8, context.getResources().getDisplayMetrics());
-        FrameLayout.LayoutParams closeParams = new FrameLayout.LayoutParams(size, size);
-        closeParams.gravity = Gravity.TOP | Gravity.END;
-        closeParams.setMargins(margin, margin, margin, margin);
-        closeButton.setLayoutParams(closeParams);
-        closeButton.setOnClickListener(v -> {
-            removeOverlayFromParent();
-            if (currentBanner != null) {
-                currentBanner.destroy();
-                currentBanner = null;
-            }
-            if (callback != null) {
-                callback.onAdClosed(placementId);
-            }
-        });
-        return closeButton;
-    }
-
 
     /**
      * Show image ad with display mode determined by response position
@@ -472,7 +481,7 @@ class AdDisplayManager {
         sendAdRequest(url, new BidscubeCallback() {
             @Override
             public void onSuccess(int responseCode, BidscubeResponse response) {
-                runOnUiThread(() -> {
+                ((Activity) context).runOnUiThread(() -> {
                     try {
                         setResponseAdPosition(response.getPosition());
                         AdPosition effectivePosition = getEffectiveAdPosition();
@@ -499,7 +508,10 @@ class AdDisplayManager {
                                 currentBanner.destroy();
                                 currentBanner = null;
                             }
-                            removeOverlayFromParent();
+                            if (overlayContainer != null && overlayContainer.getParent() instanceof ViewGroup) {
+                                ((ViewGroup) overlayContainer.getParent()).removeView(overlayContainer);
+                            }
+                            overlayContainer = null;
                         } catch (Exception ex) {
                             SDKLogger.d(TAG, "Error cleaning previous banner overlay: " + ex.getMessage());
                         }
@@ -512,11 +524,7 @@ class AdDisplayManager {
                         }
 
                         // Create banner WebView via factory
-                        currentBanner = BannerViewFactory.createBanner(context, adm, clickedUrl -> {
-                            if (callback != null) {
-                                callback.onAdClicked(placementId);
-                            }
-                        });
+                        currentBanner = BannerViewFactory.createBanner(context, adm);
 
                         // Determine an initial banner height so the WebView is visible immediately. Use 250dp for
                         // non-fullscreen banners; full screen uses MATCH_PARENT.
@@ -560,7 +568,6 @@ class AdDisplayManager {
                         FrameLayout.LayoutParams insideLp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                                 (overlayHeight == ViewGroup.LayoutParams.MATCH_PARENT) ? ViewGroup.LayoutParams.MATCH_PARENT : ViewGroup.LayoutParams.MATCH_PARENT);
                         overlayContainer.addView(currentBanner, insideLp);
-                        overlayContainer.addView(createOverlayCloseButton(placementId, callback));
 
                         // Attach overlay to activity content root (the overlay only occupies the banner area)
                         Activity activity = resolveActivityContext();
@@ -574,10 +581,7 @@ class AdDisplayManager {
                                 overlayContainer.requestLayout();
                                 if (currentBanner != null) currentBanner.requestLayout();
                                 SDKLogger.d(TAG, "Image ad overlay (sized) added to activity content for placement " + placementId);
-                                if (callback != null) {
-                                    callback.onAdLoaded(placementId);
-                                    callback.onAdDisplayed(placementId);
-                                }
+                                if (callback != null) callback.onAdLoaded(placementId);
                             } else {
                                 SDKLogger.e(TAG, "Activity root (android.R.id.content) not found");
                                 if (callback != null)
@@ -598,7 +602,7 @@ class AdDisplayManager {
             @Override
             public void onFail(Exception e) {
                 SDKLogger.e(TAG, "Error loading image ad: " + e.getMessage());
-                runOnUiThread(() -> {
+                ((Activity) context).runOnUiThread(() -> {
                     if (callback != null) callback.onAdFailed(placementId, -1, e.getMessage());
                 });
             }
@@ -609,7 +613,7 @@ class AdDisplayManager {
     /**
      * Creates image ad view
      */
-    private View createImageAdView(String placementId, String responseBody, AdCallback callback) {
+    private View createImageAdView(String responseBody) {
 
         // sanitize ADM wrappers if present
         responseBody = sanitizeAdm(responseBody);
@@ -619,11 +623,7 @@ class AdDisplayManager {
             currentBanner = null;
         }
 
-        currentBanner = BannerViewFactory.createBanner(context, responseBody, clickedUrl -> {
-            if (callback != null) {
-                callback.onAdClicked(placementId);
-            }
-        });
+        currentBanner = BannerViewFactory.createBanner(context, responseBody);
 
         LinearLayout container = new LinearLayout(context);
         container.setOrientation(LinearLayout.VERTICAL);
@@ -685,249 +685,648 @@ class AdDisplayManager {
      * Show video ad with display mode determined by response position
      * This method respects the position value from the ad response
      */
-    void showVideoAdWithResponsePosition(String placementId, String url, AdCallback callback) {
+    void showVideoAdWithResponsePosition(String placementId, String url, VideoAdFormat format, AdCallback callback) {
+        if (callback == null) {
+            return;
+        }
+        Activity activity = resolveActivityContext();
+        if (activity == null) {
+            callback.onAdFailed(placementId, -1, "Context is not an Activity");
+            return;
+        }
+        if (!videoAdsEnabled) {
+            activity.runOnUiThread(() ->
+                    callback.onAdFailed(placementId, ERROR_VIDEO_ADS_DISABLED, MSG_VIDEO_ADS_DISABLED));
+            return;
+        }
+        if (!VideoAdPlayerFactory.isVideoSupported()) {
+            activity.runOnUiThread(() ->
+                    callback.onAdFailed(placementId, ERROR_VIDEO_UNSUPPORTED, MSG_VIDEO_UNSUPPORTED));
+            return;
+        }
+
         HttpProvider.sendGetRequest(url, new BidscubeCallback() {
             @Override
             public void onSuccess(int responseCode, BidscubeResponse responseBody) {
-                runOnUiThread(() -> {
-                    Activity activity = resolveActivityContext();
-                    if (activity == null) {
-                        SDKLogger.e(TAG, "Could not resolve Activity for video ad");
-                        if (callback != null) {
-                            callback.onAdFailed(placementId, -1, "Could not resolve Activity from Context");
-                        }
-                        return;
-                    }
-
-                    setResponseAdPosition(responseBody.getPosition());
-                    AdPosition effectivePosition = getEffectiveAdPosition();
-
-                    SDKLogger.d(TAG, "Video ad response position: " + responseBody.getPosition() + " -> "
-                            + effectivePosition);
-
-                    final String adm = sanitizeAdm(responseBody.getAdm());
-
-                    if (handleRenderOverride(placementId, adm, effectivePosition, AdType.Type.VIDEO, callback)) {
-                        SDKLogger.d(TAG, "Video ad rendering overridden by host app");
-                        return;
-                    }
-
-                    SDKLogger.v("VastResponse", adm);
-                    VastParser.analyzeVast(adm);
-                    String vastRedirectUrl = VastParser.getClickThroughUrl(adm);
-
-                    if (effectivePosition == AdPosition.FULL_SCREEN) {
-                        SDKLogger.d(TAG, "Response indicates full screen display for video ad");
-
-                        Dialog dialog = new Dialog(activity, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
-
-                        FrameLayout frameContainer = new FrameLayout(activity);
-                        frameContainer.setLayoutParams(new LinearLayout.LayoutParams(
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                                ViewGroup.LayoutParams.MATCH_PARENT));
-
-                        IMAPlayerHandler videoPlayer = new IMAPlayerHandler(adm, vastRedirectUrl, activity);
-                        videoPlayer.setLayoutParams(new FrameLayout.LayoutParams(
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                                ViewGroup.LayoutParams.MATCH_PARENT));
-                        final boolean[] closed = {false};
-                        final Runnable notifyClosed = () -> {
-                            if (!closed[0] && callback != null) {
-                                closed[0] = true;
-                                callback.onAdClosed(placementId);
-                            }
-                        };
-                        videoPlayer.setOnVideoCompletionListener(new IMAPlayerHandler.OnVideoCompletionListener() {
-                            @Override
-                            public void onVideoCompleted() {
-                                if (callback != null) {
-                                    callback.onVideoAdCompleted(placementId);
-                                }
-                                dialog.dismiss();
-                            }
-
-                            @Override
-                            public void onVideoSkipped() {
-                                if (callback != null) {
-                                    callback.onVideoAdSkipped(placementId);
-                                }
-                                dialog.dismiss();
-                            }
-
-                            @Override
-                            public void onVideoStarted() {
-                                if (callback != null) {
-                                    callback.onVideoAdStarted(placementId);
-                                }
-                            }
-
-                            @Override
-                            public void onVideoClicked() {
-                                if (callback != null) {
-                                    callback.onAdClicked(placementId);
-                                }
-                            }
-                        });
-
-                        Button closeBtn = new Button(activity);
-                        closeBtn.setText("✕");
-                        closeBtn.setTextSize(16);
-                        closeBtn.setBackgroundColor(0xCCF44336);
-                        closeBtn.setTextColor(Color.WHITE);
-                        closeBtn.setPadding(12, 6, 12, 6);
-                        closeBtn.setOnClickListener(v -> {
-                            videoPlayer.release();
-                            dialog.dismiss();
-                        });
-
-                        FrameLayout.LayoutParams closeBtnParams = new FrameLayout.LayoutParams(
-                                ViewGroup.LayoutParams.WRAP_CONTENT,
-                                ViewGroup.LayoutParams.WRAP_CONTENT);
-                        closeBtnParams.gravity = Gravity.TOP | Gravity.END;
-                        closeBtnParams.setMargins(0, 20, 20, 0);
-                        closeBtn.setLayoutParams(closeBtnParams);
-
-                        frameContainer.addView(videoPlayer);
-                        frameContainer.addView(closeBtn);
-                        dialog.setContentView(frameContainer);
-                        centerFullScreenDialog(dialog, frameContainer);
-                        dialog.setOnDismissListener(d -> {
-                            videoPlayer.release();
-                            if (currentVideoPlayer == videoPlayer) {
-                                currentVideoPlayer = null;
-                            }
-                            notifyClosed.run();
-                        });
-                        dialog.show();
-
-                        if (callback != null) {
-                            callback.onAdLoaded(placementId);
-                            callback.onAdDisplayed(placementId);
-                        }
-                        videoPlayer.playVast(adm, false);
-                        currentVideoPlayer = videoPlayer;
-
-                        SDKLogger.d(TAG,
-                                "Video ad displayed fullscreen with position: " + responseBody.getPosition()
-                                        + " -> " + effectivePosition);
-                    } else {
-                        SDKLogger.d(TAG, "Response indicates windowed display for video ad");
-
-
-                        Dialog dialog = new Dialog(activity);
-                        String positionName = getPositionDisplayName();
-                        dialog.setTitle("Video Ad - " + positionName);
-
-                        FrameLayout frameContainer = new FrameLayout(activity);
-                        frameContainer.setLayoutParams(new LinearLayout.LayoutParams(
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                                ViewGroup.LayoutParams.MATCH_PARENT));
-
-                        IMAPlayerHandler videoPlayer = new IMAPlayerHandler(adm, vastRedirectUrl, activity);
-                        int heightPx = (int) TypedValue.applyDimension(
-                                TypedValue.COMPLEX_UNIT_DIP, 300, context.getResources().getDisplayMetrics());
-                        videoPlayer.setLayoutParams(new FrameLayout.LayoutParams(
-                                ViewGroup.LayoutParams.MATCH_PARENT, heightPx));
-                        final boolean[] closed = {false};
-                        final Runnable notifyClosed = () -> {
-                            if (!closed[0] && callback != null) {
-                                closed[0] = true;
-                                callback.onAdClosed(placementId);
-                            }
-                        };
-                        videoPlayer.setOnVideoCompletionListener(new IMAPlayerHandler.OnVideoCompletionListener() {
-                            @Override
-                            public void onVideoCompleted() {
-                                if (callback != null) {
-                                    callback.onVideoAdCompleted(placementId);
-                                }
-                                dialog.dismiss();
-                            }
-
-                            @Override
-                            public void onVideoSkipped() {
-                                if (callback != null) {
-                                    callback.onVideoAdSkipped(placementId);
-                                }
-                                dialog.dismiss();
-                            }
-
-                            @Override
-                            public void onVideoStarted() {
-                                if (callback != null) {
-                                    callback.onVideoAdStarted(placementId);
-                                }
-                            }
-
-                            @Override
-                            public void onVideoClicked() {
-                                if (callback != null) {
-                                    callback.onAdClicked(placementId);
-                                }
-                            }
-                        });
-
-                        Button closeBtn = new Button(activity);
-                        closeBtn.setText("✕");
-                        closeBtn.setTextSize(16);
-                        closeBtn.setBackgroundColor(0xCCF44336);
-                        closeBtn.setTextColor(Color.WHITE);
-                        closeBtn.setPadding(12, 6, 12, 6);
-                        closeBtn.setOnClickListener(v -> {
-                            videoPlayer.release();
-                            dialog.dismiss();
-                        });
-
-                        FrameLayout.LayoutParams closeBtnParams = new FrameLayout.LayoutParams(
-                                ViewGroup.LayoutParams.WRAP_CONTENT,
-                                ViewGroup.LayoutParams.WRAP_CONTENT);
-                        closeBtnParams.gravity = Gravity.TOP | Gravity.END;
-                        closeBtnParams.setMargins(0, 20, 20, 0);
-                        closeBtn.setLayoutParams(closeBtnParams);
-
-                        frameContainer.addView(videoPlayer);
-                        frameContainer.addView(closeBtn);
-                        dialog.setContentView(frameContainer);
-
-                        Window window = dialog.getWindow();
-                        if (window != null) {
-                            int dialogWidth = (int) (context.getResources().getDisplayMetrics().widthPixels * 0.8);
-                            int dialogHeight = (int) (context.getResources().getDisplayMetrics().heightPixels
-                                    * 0.7);
-                            positionWindowedDialog(window, dialogWidth, dialogHeight);
-                        }
-
-                        dialog.setOnDismissListener(d -> {
-                            videoPlayer.release();
-                            if (currentVideoPlayer == videoPlayer) {
-                                currentVideoPlayer = null;
-                            }
-                            notifyClosed.run();
-                        });
-                        dialog.show();
-                        if (callback != null) {
-                            callback.onAdLoaded(placementId);
-                            callback.onAdDisplayed(placementId);
-                        }
-                        videoPlayer.playVast(adm, false);
-                        currentVideoPlayer = videoPlayer;
-
-                        SDKLogger.d(TAG, "Video ad displayed windowed with position: " + responseBody.getPosition()
-                                + " -> " + effectivePosition);
-                    }
-                });
+                activity.runOnUiThread(() -> handleVideoAdResponse(placementId, responseBody, format, callback));
             }
 
             @Override
             public void onFail(Exception e) {
-                SDKLogger.e(TAG, "Error loading video ad: " + e.getMessage());
-                runOnUiThread(() -> {
-                    if (callback != null) {
-                        callback.onAdFailed(placementId, -1, e.getMessage());
-                    }
+                activity.runOnUiThread(() -> {
+                    SDKLogger.e(TAG, "Error loading video ad: " + e.getMessage());
+                    String msg = e.getMessage() != null ? e.getMessage() : "network error";
+                    callback.onAdFailed(placementId, -1, msg);
                 });
             }
         });
+    }
+
+    private void handleVideoAdResponse(
+            String placementId,
+            BidscubeResponse responseBody,
+            VideoAdFormat format,
+            AdCallback callback) {
+        try {
+            setResponseAdPosition(responseBody.getPosition());
+            AdPosition effectivePosition = getEffectiveAdPosition();
+
+            SDKLogger.d(TAG, "Video ad response position: " + responseBody.getPosition() + " -> "
+                    + effectivePosition);
+
+            final String adm = sanitizeAdm(responseBody.getAdm());
+
+            if (handleRenderOverride(placementId, adm, effectivePosition, AdType.Type.VIDEO, callback)) {
+                SDKLogger.d(TAG, "Video ad rendering overridden by host app");
+                return;
+            }
+
+            com.bidscube.sdk.models.video.VideoPlaybackPlan playbackPlan =
+                    VideoPodResponseResolver.resolve(responseBody, videoPodConfig);
+
+            if (adm != null && !adm.trim().isEmpty()) {
+                SDKLogger.v("VastResponse", adm);
+                VastParser.analyzeVast(adm);
+            }
+            String vastRedirectUrl = resolveVideoClickThroughUrl(adm, playbackPlan);
+
+            callback.onAdLoaded(placementId);
+
+            Activity activity = resolveActivityContext();
+            if (activity == null) {
+                callback.onAdFailed(placementId, -1, "Context is not an Activity");
+                return;
+            }
+
+            if (playbackPlan.isPodPlayback()) {
+                SDKLogger.d(TAG, "Routing to ad pod playback slots=" + playbackPlan.getTotalAds()
+                        + " openRtbPodded=" + playbackPlan.isOpenRtbPodded()
+                        + " podType=" + playbackPlan.getOpenRtbPodType());
+                VideoExperienceHelper.showAdPodWithPlan(
+                        activity, placementId, playbackPlan, vastRedirectUrl, effectivePosition,
+                        format, callback, videoPlayerProvider, videoPodConfig, autoClose);
+                return;
+            }
+            if (adm == null || adm.trim().isEmpty()) {
+                callback.onAdFailed(placementId, -1, "Empty video ad markup");
+                return;
+            }
+            if (VastParser.hasPlayableExtension(adm)) {
+                SDKLogger.d(TAG, "Routing to gamified playable experience");
+                VideoExperienceHelper.showGamifiedInDialog(
+                        activity, placementId, adm, vastRedirectUrl, effectivePosition, format,
+                        callback, videoPlayerProvider, autoClose);
+                return;
+            }
+
+            presentVideoVastInDialog(placementId, adm, vastRedirectUrl, effectivePosition, format, callback, activity);
+        } catch (Exception e) {
+            SDKLogger.e(TAG, "Video ad handling failed: " + e.getMessage());
+            String msg = e.getMessage() != null ? e.getMessage() : "video error";
+            callback.onAdFailed(placementId, -1, msg);
+        }
+    }
+
+    private void presentVideoVastInDialog(
+            String placementId,
+            String adm,
+            String vastRedirectUrl,
+            AdPosition effectivePosition,
+            VideoAdFormat format,
+            AdCallback callback,
+            Activity activity) {
+
+        final AtomicReference<VideoSessionEnd> sessionEnd = new AtomicReference<>(VideoSessionEnd.NONE);
+        final AtomicBoolean adClosedEmitted = new AtomicBoolean(false);
+        final AtomicBoolean endCardShown = new AtomicBoolean(false);
+        final AtomicBoolean videoCompletedEmitted = new AtomicBoolean(false);
+        final AtomicBoolean closing = new AtomicBoolean(false);
+        final RewardState rewardState = new RewardState();
+
+        Runnable emitAdClosed = () -> {
+            if (adClosedEmitted.compareAndSet(false, true)) {
+                callback.onAdClosed(placementId);
+            }
+        };
+
+        final VastCompanion companion = VastParser.getBestCompanion(adm);
+        final String endCardClickUrl = firstNonEmpty(
+                companion != null ? companion.getClickThroughUrl() : null,
+                firstNonEmpty(VastParser.getCompanionClickThroughUrl(adm), vastRedirectUrl));
+        final com.bidscube.sdk.utils.VastSkipOffset skipOffset =
+                com.bidscube.sdk.utils.VastSkipOffset.parseFromVast(adm);
+        final int creativeDurationSeconds =
+                com.bidscube.sdk.utils.VastSkipOffset.parseLinearDurationSeconds(adm);
+        final boolean rewarded = format == VideoAdFormat.REWARDED;
+        // Format policy wins: rewarded → skipAllowed=false (VAST/IMA cannot enable Skip).
+        final VideoUiDefaults.SkipSchedule skipSchedule =
+                VideoUiDefaults.resolveSkipSchedule(skipOffset, creativeDurationSeconds, format);
+
+        final boolean fullscreen = VideoUiDefaults.shouldShowFullscreen(activity, effectivePosition);
+        final Dialog dialog;
+        final FrameLayout frameContainer = new FrameLayout(activity);
+        frameContainer.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+
+        if (fullscreen) {
+            dialog = new Dialog(activity, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
+            SDKLogger.d(TAG, "Video ad display mode=fullscreen (position=" + effectivePosition
+                    + ", tv=" + VideoUiDefaults.isTelevision(activity) + ")");
+        } else {
+            dialog = new Dialog(activity);
+            String positionName = getPositionDisplayName();
+            dialog.setTitle("Video Ad - " + positionName);
+            SDKLogger.d(TAG, "Video ad display mode=windowed (position=" + effectivePosition + ")");
+        }
+
+        BidscubeVideoAdPlayer videoPlayer =
+                VideoAdPlayerFactory.create(activity, adm, vastRedirectUrl, videoPlayerProvider);
+        if (fullscreen) {
+            videoPlayer.setLayoutParams(new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT));
+        } else {
+            int heightPx = (int) TypedValue.applyDimension(
+                    TypedValue.COMPLEX_UNIT_DIP, 300, activity.getResources().getDisplayMetrics());
+            videoPlayer.setLayoutParams(
+                    new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, heightPx));
+        }
+
+        frameContainer.addView(videoPlayer.asViewGroup());
+        dialog.setContentView(frameContainer);
+
+        final VideoInterstitialOverlay overlay = VideoInterstitialOverlay.attach(frameContainer);
+        final ImaNativeSkipBlocker imaSkipBlocker = ImaNativeSkipBlocker.attach(frameContainer);
+
+        /** Centralized close: release player, remove overlays/end card, dismiss, close callback once. */
+        Runnable closeAdSession = () -> {
+            if (!closing.compareAndSet(false, true)) {
+                return;
+            }
+            activity.runOnUiThread(() -> {
+                try {
+                    overlay.detach();
+                } catch (Throwable ignored) {
+                }
+                try {
+                    imaSkipBlocker.detach();
+                } catch (Throwable ignored) {
+                }
+                try {
+                    videoPlayer.release();
+                } catch (Throwable ignored) {
+                }
+                currentVideoPlayer = null;
+                if (dialog.isShowing()) {
+                    dialog.dismiss();
+                } else {
+                    emitAdClosed.run();
+                }
+            });
+        };
+
+        Runnable handlePostVideo = () -> {
+            PostVideoPolicy.Action action = PostVideoPolicy.resolve(
+                    autoClose,
+                    PostVideoPolicy.hasRenderableCompanion(companion),
+                    false);
+            SDKLogger.d(TAG, "Post-video action=" + action + " autoClose=" + autoClose);
+            switch (action) {
+                case AUTO_CLOSE:
+                    closeAdSession.run();
+                    break;
+                case SHOW_END_CARD:
+                    if (!endCardShown.compareAndSet(false, true)) {
+                        return;
+                    }
+                    showVideoEndCard(
+                            videoPlayer,
+                            frameContainer,
+                            overlay,
+                            companion,
+                            endCardClickUrl,
+                            () -> callback.onEndCardShown(placementId),
+                            () -> callback.onAdClicked(placementId),
+                            closeAdSession);
+                    break;
+                case KEEP_LAST_FRAME:
+                default:
+                    VideoInterstitialUiHelper.showLastFrameClose(overlay, closeAdSession);
+                    break;
+            }
+        };
+
+        final VideoDialogRemoteUx.BackActions remoteActions = new VideoDialogRemoteUx.BackActions() {
+            @Override
+            public void onSkipFromBack() {
+                videoPlayer.skipVideo();
+            }
+
+            @Override
+            public void onCloseFromBack() {
+                closeAdSession.run();
+            }
+
+            @Override
+            public void onAbandonFromBack() {
+                // Locked rewarded exit: close without skip/complete/reward.
+                closeAdSession.run();
+            }
+        };
+
+        final VideoDialogRemoteUx.PlaybackControl playbackControl =
+                new VideoDialogRemoteUx.PlaybackControl() {
+                    @Override
+                    public void pauseForConfirm() {
+                        videoPlayer.pausePlayback();
+                    }
+
+                    @Override
+                    public void resumeAfterConfirm() {
+                        videoPlayer.resumePlayback();
+                    }
+                };
+
+        overlay.setListener(new VideoInterstitialOverlay.Listener() {
+            @Override
+            public void onSkipRequested() {
+                VideoDialogRemoteUx.requestSkip(
+                        rewarded, remoteActions, activity, overlay, playbackControl);
+            }
+
+            @Override
+            public void onCloseRequested() {
+                closeAdSession.run();
+            }
+        });
+
+        if (fullscreen) {
+            centerFullScreenDialog(dialog, frameContainer);
+        } else {
+            Window window = dialog.getWindow();
+            if (window != null) {
+                int dialogWidth = (int) (activity.getResources().getDisplayMetrics().widthPixels * 0.8);
+                int dialogHeight = (int) (activity.getResources().getDisplayMetrics().heightPixels * 0.7);
+                positionWindowedDialog(window, dialogWidth, dialogHeight);
+            }
+        }
+
+        videoPlayer.setOnVideoCompletionListener(new BidscubeVideoAdPlayer.VideoCompletionListener() {
+            @Override
+            public void onVideoCompleted() {
+                if (sessionEnd.compareAndSet(VideoSessionEnd.NONE, VideoSessionEnd.COMPLETED)) {
+                    if (videoCompletedEmitted.compareAndSet(false, true)) {
+                        callback.onVideoAdCompleted(placementId);
+                    }
+                    rewardState.maybeRewardStandardComplete(format, callback, placementId);
+                }
+                activity.runOnUiThread(() -> {
+                    imaSkipBlocker.hide();
+                    handlePostVideo.run();
+                });
+            }
+
+            @Override
+            public void onVideoSkipped() {
+                if (sessionEnd.compareAndSet(VideoSessionEnd.NONE, VideoSessionEnd.SKIPPED)) {
+                    callback.onVideoAdSkipped(placementId);
+                }
+                activity.runOnUiThread(() -> {
+                    imaSkipBlocker.hide();
+                    handlePostVideo.run();
+                });
+            }
+
+            @Override
+            public void onVideoStarted() {
+                callback.onVideoAdStarted(placementId);
+                activity.runOnUiThread(() -> {
+                    overlay.applySkipSchedule(
+                            skipSchedule.skipAllowed, skipSchedule.availableAfterSeconds);
+                    // Always cover IMA native Skip chrome; rewarded must never expose Skip.
+                    imaSkipBlocker.show(overlay);
+                });
+            }
+
+            @Override
+            public void onVideoFirstFrame() {
+                SDKLogger.d(TAG, "Video first frame callback placement=" + placementId
+                        + " rewarded=" + rewarded);
+            }
+
+            @Override
+            public void onVideoSkippable() {
+                // IMA may signal skippable independently — format policy still wins.
+                if (rewarded || !skipSchedule.skipAllowed) {
+                    SDKLogger.d(TAG, "Ignoring IMA onVideoSkippable (rewarded="
+                            + rewarded + ", skipAllowed=" + skipSchedule.skipAllowed + ")");
+                    activity.runOnUiThread(() -> imaSkipBlocker.show(overlay));
+                    return;
+                }
+                callback.onVideoAdSkippable(placementId);
+                activity.runOnUiThread(() -> {
+                    overlay.enableSkip();
+                    imaSkipBlocker.show(overlay);
+                });
+            }
+
+            @Override
+            public void onVideoClicked() {
+                callback.onAdClicked(placementId);
+            }
+
+            @Override
+            public void onVideoError(String message) {
+                String msg = message != null ? message : "video playback error";
+                if (sessionEnd.compareAndSet(VideoSessionEnd.NONE, VideoSessionEnd.FAILED)) {
+                    callback.onAdFailed(placementId, -1, msg);
+                }
+                closeAdSession.run();
+            }
+        });
+
+        dialog.setOnShowListener(d -> {
+            callback.onAdDisplayed(placementId);
+            videoPlayer.playVast(adm, false);
+        });
+
+        VideoDialogRemoteUx.install(
+                dialog, overlay, remoteActions, fullscreen, rewarded, activity, playbackControl);
+
+        dialog.setOnDismissListener(d -> {
+            // Unexpected dismiss (process death / finish) must not invent a VAST skip.
+            // Skip/complete are set explicitly by player callbacks before intentional close.
+            closing.set(true);
+            try {
+                overlay.detach();
+            } catch (Throwable ignored) {
+            }
+            try {
+                imaSkipBlocker.detach();
+            } catch (Throwable ignored) {
+            }
+            try {
+                videoPlayer.release();
+            } catch (Throwable ignored) {
+            }
+            currentVideoPlayer = null;
+            emitAdClosed.run();
+        });
+
+        dialog.show();
+        currentVideoPlayer = videoPlayer;
+
+        SDKLogger.d(TAG, "Video ad dialog shown (fullscreen=" + fullscreen
+                + ", skipKind=" + skipOffset.kind
+                + ", skipAllowed=" + skipSchedule.skipAllowed
+                + ", skipAfter=" + skipSchedule.availableAfterSeconds
+                + ", rewarded=" + rewarded
+                + ", autoClose=" + autoClose + ")");
+    }
+
+    /**
+     * Debug / QA: present inline VAST through the same dialog path as production video.
+     * Gated by caller (SDK debug mode).
+     */
+    void presentInlineVastDebug(
+            String placementId,
+            String vastXml,
+            VideoAdFormat format,
+            AdCallback callback,
+            Activity activity) {
+        if (activity == null || vastXml == null || vastXml.trim().isEmpty() || callback == null) {
+            if (callback != null) {
+                callback.onAdFailed(placementId, -1, "debug VAST present missing args");
+            }
+            return;
+        }
+        String click = resolveVideoClickThroughUrl(vastXml, null);
+        presentVideoVastInDialog(
+                placementId,
+                vastXml.trim(),
+                click,
+                AdPosition.FULL_SCREEN,
+                format != null ? format : VideoAdFormat.INTERSTITIAL,
+                callback,
+                activity);
+    }
+
+    private static String resolveVideoClickThroughUrl(
+            String adm,
+            com.bidscube.sdk.models.video.VideoPlaybackPlan playbackPlan) {
+        String url = VastParser.getClickThroughUrl(adm);
+        if (url != null && !url.trim().isEmpty()) {
+            return url.trim();
+        }
+        if (playbackPlan == null || playbackPlan.isEmpty()) {
+            return null;
+        }
+        for (com.bidscube.sdk.models.video.VideoAdSlot slot : playbackPlan.getSlots()) {
+            String slotClick = slot.getClickThroughUrl();
+            if (slotClick != null && !slotClick.trim().isEmpty()) {
+                return slotClick.trim();
+            }
+        }
+        return null;
+    }
+
+    private static String firstNonEmpty(String primary, String fallback) {
+        if (primary != null && !primary.trim().isEmpty()) {
+            return primary.trim();
+        }
+        if (fallback != null && !fallback.trim().isEmpty()) {
+            return fallback.trim();
+        }
+        return null;
+    }
+
+    /**
+     * Shows skippable video ad in windowed mode with custom install button text
+     *
+     * @param installButtonText Custom text for the install button (e.g., "Install", "Shop Now", "Learn More")
+     */
+    public void showSkippableVideoAdWindowed(String installButtonText) {
+
+        VideoAdType testAdType = new VideoAdType("20213");
+        String url = testAdType.buildRequestUrl(deviceInfo).toString();
+        showSkippableVideoAdFromFile(false);
+    }
+
+    /**
+     * Shows skippable video ad in full screen mode with custom install button text
+     *
+     * @param installButtonText Custom text for the install button (e.g., "Install", "Shop Now", "Learn More")
+     */
+    public void showSkippableVideoAdFullScreen(String installButtonText) {
+
+        VideoAdType testAdType = new VideoAdType("20213");
+        String url = testAdType.buildRequestUrl(deviceInfo).toString();
+        showSkippableVideoAdFromFile(true);
+    }
+
+//    /**
+//     * Shows skippable video ad with skip button, exit button, and install button
+//     *
+//     * @param url          Video ad URL
+//     * @param isFullScreen Whether to show in full screen mode
+//     */
+//    private void showSkippableVideoAd(String url, boolean isFullScreen) {
+//        showSkippableVideoAd(url, isFullScreen);
+//    }
+
+//    /**
+//     * Shows skippable video ad with custom install button text
+//     *
+//     * @param url               Video ad URL
+//     * @param isFullScreen      Whether to show in full screen mode
+//     * @param installButtonText Custom text for the install button
+//     */
+
+    private String loadVastFromRaw(Context context, int resId) {
+        StringBuilder builder = new StringBuilder();
+        try (InputStream inputStream = context.getResources().openRawResource(resId);
+             BufferedReader reader = new BufferedReader(new InputStreamReader(inputStream))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                builder.append(line).append("\n");
+            }
+        } catch (IOException e) {
+            e.printStackTrace();
+        }
+        return builder.toString();
+    }
+
+
+    public void showSkippableVideoAdFromFile(boolean isFullScreen) {
+        String adm = loadVastFromRaw(context, R.raw.vast);
+        SDKLogger.v("VastResponse", adm);
+        VastParser.analyzeVast(adm);
+        String vastRedirectUrl = VastParser.getClickThroughUrl(adm);
+        VastCompanion companion = VastParser.getBestCompanion(adm);
+        String endCardClickUrl = firstNonEmpty(VastParser.getCompanionClickThroughUrl(adm), vastRedirectUrl);
+        int skipOffsetSeconds = VastParser.getSkipOffsetSeconds(adm);
+
+        Dialog dialog;
+        if (isFullScreen) {
+            dialog = new Dialog(context, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
+        } else {
+            dialog = new Dialog(context);
+            String positionName = getPositionDisplayName();
+            dialog.setTitle("Skippable Video Ad - " + positionName);
+        }
+
+        FrameLayout mainContainer = new FrameLayout(context);
+        mainContainer.setLayoutParams(new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+
+        BidscubeVideoAdPlayer videoPlayer = VideoAdPlayerFactory.create(context, adm, vastRedirectUrl, videoPlayerProvider);
+        if (isFullScreen) {
+            videoPlayer.setLayoutParams(new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT));
+        } else {
+            int heightPx = (int) TypedValue.applyDimension(
+                    TypedValue.COMPLEX_UNIT_DIP, 300, context.getResources().getDisplayMetrics());
+            videoPlayer.setLayoutParams(new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, heightPx));
+        }
+
+        mainContainer.addView(videoPlayer.asViewGroup());
+        dialog.setContentView(mainContainer);
+
+        VideoInterstitialOverlay overlay = VideoInterstitialOverlay.attach(mainContainer);
+        final int countdownSeconds = VideoUiDefaults.resolveSkipOffsetSeconds(skipOffsetSeconds);
+
+        overlay.setListener(new VideoInterstitialOverlay.Listener() {
+            @Override
+            public void onSkipRequested() {
+                videoPlayer.skipVideo();
+            }
+
+            @Override
+            public void onCloseRequested() {
+                dialog.dismiss();
+            }
+        });
+
+        dialog.show();
+
+        videoPlayer.setOnVideoCompletionListener(new BidscubeVideoAdPlayer.VideoCompletionListener() {
+            @Override
+            public void onVideoCompleted() {
+                PostVideoPolicy.Action action = PostVideoPolicy.resolve(
+                        autoClose,
+                        PostVideoPolicy.hasRenderableCompanion(companion),
+                        false);
+                if (action == PostVideoPolicy.Action.AUTO_CLOSE) {
+                    dialog.dismiss();
+                } else if (action == PostVideoPolicy.Action.SHOW_END_CARD) {
+                    showVideoEndCard(videoPlayer, mainContainer, overlay, companion, endCardClickUrl,
+                            null, null, dialog::dismiss);
+                } else {
+                    VideoInterstitialUiHelper.showLastFrameClose(overlay, dialog::dismiss);
+                }
+            }
+
+            @Override
+            public void onVideoSkipped() {
+                PostVideoPolicy.Action action = PostVideoPolicy.resolve(
+                        autoClose,
+                        PostVideoPolicy.hasRenderableCompanion(companion),
+                        false);
+                if (action == PostVideoPolicy.Action.AUTO_CLOSE) {
+                    dialog.dismiss();
+                } else if (action == PostVideoPolicy.Action.SHOW_END_CARD) {
+                    showVideoEndCard(videoPlayer, mainContainer, overlay, companion, endCardClickUrl,
+                            null, null, dialog::dismiss);
+                } else {
+                    VideoInterstitialUiHelper.showLastFrameClose(overlay, dialog::dismiss);
+                }
+            }
+
+            @Override
+            public void onVideoStarted() {
+                overlay.startSkipCountdown(countdownSeconds);
+            }
+
+        });
+        videoPlayer.playVast(adm, false);
+    }
+
+    private void showVideoEndCard(
+            BidscubeVideoAdPlayer player,
+            FrameLayout container,
+            VideoInterstitialOverlay overlay,
+            VastCompanion companion,
+            String clickUrl,
+            Runnable onEndCardShown,
+            Runnable onEndCardClicked,
+            Runnable onClose) {
+        if (!PostVideoPolicy.hasRenderableCompanion(companion)) {
+            SDKLogger.d(TAG, "No companion — keeping last frame instead of end card");
+            VideoInterstitialUiHelper.showLastFrameClose(overlay, onClose);
+            return;
+        }
+        VideoInterstitialUiHelper.showCompanionEndCard(
+                context,
+                player,
+                container,
+                overlay,
+                companion,
+                clickUrl,
+                onEndCardShown,
+                onEndCardClicked,
+                onClose);
+    }
+
+    /** @deprecated Use {@link #showVideoEndCard} via production video flow. */
+    private void showFinalAdScreen(BidscubeVideoAdPlayer player, FrameLayout container, String imageUrl, String clickUrl) {
+        VastCompanion companion = imageUrl != null && !imageUrl.trim().isEmpty()
+                ? new VastCompanion(VastCompanion.ResourceType.STATIC, imageUrl, clickUrl, null, null, 0, 0)
+                : null;
+        showVideoEndCard(player, container, null, companion, clickUrl, null, null, null);
     }
 
     /**
@@ -940,96 +1339,6 @@ class AdDisplayManager {
         SDKLogger.d(TAG, "Post-video buttons displayed");
     }
 
-    void showNativeAdWithResponsePosition(String placementId, String url, AdCallback callback) {
-        sendAdRequest(url, new BidscubeCallback() {
-            @Override
-            public void onSuccess(int responseCode, BidscubeResponse responseBody) {
-                runOnUiThread(() -> {
-                    setResponseAdPosition(responseBody.getPosition());
-                    AdPosition effectivePosition = getEffectiveAdPosition();
-                    String sanitized = sanitizeAdm(responseBody.getAdm());
-                    NativeAd nativeAd = null;
-                    try {
-                        nativeAd = NativeAdParser.parseFromAdm(sanitized);
-                    } catch (Exception e) {
-                        SDKLogger.d(TAG, "Failed to parse native ad model: " + e.getMessage());
-                    }
-
-                    boolean hostRendered = false;
-                    try {
-                        if (callback != null) {
-                            AdRenderContext renderContext = new AdRenderContext(
-                                    placementId, sanitized, effectivePosition, AdType.Type.NATIVE, nativeAd);
-                            hostRendered = callback.onAdRenderOverride(renderContext);
-                        }
-                    } catch (Exception e) {
-                        SDKLogger.e(TAG, "Host onAdRenderOverride threw: " + e.getMessage());
-                    }
-
-                    if (!hostRendered && handleRenderOverride(placementId, responseBody.getAdm(), effectivePosition, AdType.Type.NATIVE, callback)) {
-                        hostRendered = true;
-                    }
-
-                    if (hostRendered) {
-                        com.bidscube.sdk.network.NativeImpressionTracker.fireIfNeeded(nativeAd, "host_render_override_show");
-                        if (callback != null) {
-                            callback.onAdLoaded(placementId);
-                            callback.onAdDisplayed(placementId);
-                        }
-                        return;
-                    }
-
-                    showNativeAdInDialog(
-                            placementId,
-                            sanitized,
-                            effectivePosition == AdPosition.FULL_SCREEN,
-                            "response-position",
-                            callback);
-                });
-            }
-
-            @Override
-            public void onFail(Exception e) {
-                runOnUiThread(() -> {
-                    if (callback != null) {
-                        callback.onAdFailed(placementId, -1, e.getMessage());
-                    }
-                });
-            }
-        });
-    }
-
-    public void loadNativeAdPayload(String placementId, String url, com.bidscube.sdk.interfaces.NativeAdLoadCallback callback) {
-        sendAdRequest(url, new BidscubeCallback() {
-            @Override
-            public void onSuccess(int responseCode, BidscubeResponse responseBody) {
-                runOnUiThread(() -> {
-                    setResponseAdPosition(responseBody.getPosition());
-                    String sanitized = sanitizeAdm(responseBody.getAdm());
-                    NativeAd nativeAd = NativeAdParser.parseFromAdm(sanitized);
-                    if (nativeAd == null) {
-                        if (callback != null) {
-                            callback.onNativeAdFailed(placementId, -1, "Failed to parse native ad from response");
-                        }
-                        return;
-                    }
-                    if (callback != null) {
-                        callback.onNativeAdLoaded(placementId, nativeAd, sanitized, getEffectiveAdPosition());
-                    }
-                });
-            }
-
-            @Override
-            public void onFail(Exception e) {
-                runOnUiThread(() -> {
-                    if (callback != null) {
-                        callback.onNativeAdFailed(placementId, -1, e.getMessage());
-                    }
-                });
-            }
-        });
-    }
-
     /**
      * Shows native ad in full screen
      */
@@ -1038,7 +1347,7 @@ class AdDisplayManager {
         HttpProvider.sendGetRequest(url, new BidscubeCallback() {
             @Override
             public void onSuccess(int responseCode, BidscubeResponse responseBody) {
-                runOnUiThread(() -> {
+                ((Activity) context).runOnUiThread(() -> {
 
                     setResponseAdPosition(responseBody.getPosition());
 
@@ -1097,7 +1406,7 @@ class AdDisplayManager {
             @Override
             public void onFail(Exception e) {
                 SDKLogger.e(TAG, "Error loading native ad: " + e.getMessage());
-                runOnUiThread(() -> {
+                ((Activity) context).runOnUiThread(() -> {
 
                     Dialog errorDialog = new Dialog(context);
                     showNativeAdErrorDialog(errorDialog, "Error loading native ad: " + e.getMessage());
@@ -1159,7 +1468,7 @@ class AdDisplayManager {
         HttpProvider.sendGetRequest(url, new BidscubeCallback() {
             @Override
             public void onSuccess(int responseCode, BidscubeResponse responseBody) {
-                runOnUiThread(() -> {
+                ((Activity) context).runOnUiThread(() -> {
                     Log.d(TAG, "Native ad response received from URL: " + responseBody);
                     setResponseAdPosition(responseBody.getPosition());
                     AdPosition effectivePosition = getEffectiveAdPosition();
@@ -1199,36 +1508,25 @@ class AdDisplayManager {
                     if (hostRendered) {
                         com.bidscube.sdk.network.NativeImpressionTracker.fireIfNeeded(nativeAd, "host_render_override_fullscreen_url");
                         SDKLogger.d(TAG, "Native full screen ad rendering handled by host");
-                        if (callback != null) {
-                            callback.onAdLoaded(placementId);
-                            callback.onAdDisplayed(placementId);
-                        }
                         return;
                     }
 
                     // Fallback to the legacy generic render-override hook (HTML-based) as last resort
                     if (handleRenderOverride(placementId, responseBody.getAdm(), effectivePosition, AdType.Type.NATIVE, callback)) {
                         SDKLogger.d(TAG, "Native full screen ad rendering overridden by host app (legacy)");
-                        if (callback != null) {
-                            callback.onAdLoaded(placementId);
-                            callback.onAdDisplayed(placementId);
-                        }
                         return;
                     }
 
-                    showNativeAdInDialog(placementId, sanitized, true, "URL", callback);
+                    showNativeAdInDialog(sanitized, true, "URL");
                 });
             }
 
             @Override
             public void onFail(Exception e) {
                 Log.e(TAG, "Error loading native ad from URL: " + e.getMessage());
-                runOnUiThread(() -> {
+                ((Activity) context).runOnUiThread(() -> {
                     Dialog errorDialog = new Dialog(context);
                     showNativeAdErrorDialog(errorDialog, "Error loading native ad from URL: " + e.getMessage());
-                    if (callback != null) {
-                        callback.onAdFailed(placementId, -1, e.getMessage());
-                    }
                 });
             }
         });
@@ -1243,7 +1541,7 @@ class AdDisplayManager {
         HttpProvider.sendGetRequest(url, new BidscubeCallback() {
             @Override
             public void onSuccess(int responseCode, BidscubeResponse responseBody) {
-                runOnUiThread(() -> {
+                ((Activity) context).runOnUiThread(() -> {
                     Log.d(TAG, "Native ad response received from URL (windowed): " + responseBody);
                     setResponseAdPosition(responseBody.getPosition());
                     AdPosition effectivePosition = getEffectiveAdPosition();
@@ -1282,35 +1580,24 @@ class AdDisplayManager {
                     if (hostRendered) {
                         com.bidscube.sdk.network.NativeImpressionTracker.fireIfNeeded(nativeAd, "host_render_override_windowed_url");
                         SDKLogger.d(TAG, "Native windowed ad rendering handled by host");
-                        if (callback != null) {
-                            callback.onAdLoaded(placementId);
-                            callback.onAdDisplayed(placementId);
-                        }
                         return;
                     }
 
                     if (handleRenderOverride(placementId, responseBody.getAdm(), effectivePosition, AdType.Type.NATIVE, callback)) {
                         SDKLogger.d(TAG, "Native windowed ad rendering overridden by host app (legacy)");
-                        if (callback != null) {
-                            callback.onAdLoaded(placementId);
-                            callback.onAdDisplayed(placementId);
-                        }
                         return;
                     }
 
-                    showNativeAdInDialog(placementId, sanitized, false, "URL", callback);
+                    showNativeAdInDialog(sanitized, false, "URL");
                 });
             }
 
             @Override
             public void onFail(Exception e) {
                 Log.e(TAG, "Error loading native ad from URL (windowed): " + e.getMessage());
-                runOnUiThread(() -> {
+                ((Activity) context).runOnUiThread(() -> {
                     Dialog errorDialog = new Dialog(context);
                     showNativeAdErrorDialog(errorDialog, "Error loading native ad from URL (windowed): " + e.getMessage());
-                    if (callback != null) {
-                        callback.onAdFailed(placementId, -1, e.getMessage());
-                    }
                 });
             }
         });
@@ -1344,7 +1631,7 @@ class AdDisplayManager {
         sendAdRequest(url, new BidscubeCallback() {
             @Override
             public void onSuccess(int responseCode, BidscubeResponse response) {
-                runOnUiThread(() -> {
+                ((Activity) context).runOnUiThread(() -> {
 
                     setResponseAdPosition(response.getPosition());
 
@@ -1356,7 +1643,7 @@ class AdDisplayManager {
                         return;
                     }
 
-                    View adView = createImageAdView(placementId, response.getAdm(), callback);
+                    View adView = createImageAdView(response.getAdm());
                     adContainer.addView(adView);
 
                     if (callback != null) {
@@ -1369,7 +1656,7 @@ class AdDisplayManager {
 
             @Override
             public void onFail(Exception e) {
-                runOnUiThread(() -> {
+                ((Activity) context).runOnUiThread(() -> {
 
                     adContainer.removeView(loadingText);
 
@@ -1381,6 +1668,7 @@ class AdDisplayManager {
                     adContainer.addView(errorText);
 
                     if (callback != null) {
+                        callback.onAdFailed(placementId, -1, e.getMessage());
                         callback.onAdFailed(placementId, -1, e.getMessage());
                     }
 
@@ -1399,8 +1687,28 @@ class AdDisplayManager {
      * @param callback Callback for ad events
      * @return View that can be added to any layout
      */
-    public View getVideoAdView(String placementId, String url, AdCallback callback) {
+    public View getVideoAdView(String placementId, String url, VideoAdFormat format, AdCallback callback) {
         SDKLogger.d(TAG, "Getting video ad view for integration: " + url);
+
+        Activity activity = resolveActivityContext();
+        if (activity == null) {
+            if (callback != null) {
+                callback.onAdFailed(placementId, -1, "Context is not an Activity");
+            }
+            return buildSdkErrorTextView("Context is not an Activity");
+        }
+        if (!videoAdsEnabled) {
+            if (callback != null) {
+                callback.onAdFailed(placementId, ERROR_VIDEO_ADS_DISABLED, MSG_VIDEO_ADS_DISABLED);
+            }
+            return buildSdkErrorTextView(MSG_VIDEO_ADS_DISABLED);
+        }
+        if (!VideoAdPlayerFactory.isVideoSupported()) {
+            if (callback != null) {
+                callback.onAdFailed(placementId, ERROR_VIDEO_UNSUPPORTED, MSG_VIDEO_UNSUPPORTED);
+            }
+            return buildSdkErrorTextView(MSG_VIDEO_UNSUPPORTED);
+        }
 
         LinearLayout adContainer = new LinearLayout(context);
         adContainer.setOrientation(LinearLayout.VERTICAL);
@@ -1420,15 +1728,20 @@ class AdDisplayManager {
         sendAdRequest(url, new BidscubeCallback() {
             @Override
             public void onSuccess(int responseCode, BidscubeResponse responseBody) {
-                runOnUiThread(() -> {
+                activity.runOnUiThread(() -> {
 
                     setResponseAdPosition(responseBody.getPosition());
 
                     adContainer.removeView(loadingText);
 
+                    if (callback == null) {
+                        return;
+                    }
+
                     try {
-                        if (handleRenderOverride(placementId, responseBody.getAdm(), getEffectiveAdPosition(), AdType.Type.VIDEO, callback)) {
-                            adContainer.removeView(loadingText);
+                        String sanitizedForOverride = sanitizeAdm(responseBody.getAdm());
+                        if (handleRenderOverride(placementId, sanitizedForOverride, getEffectiveAdPosition(),
+                                AdType.Type.VIDEO, callback)) {
                             SDKLogger.d(TAG, "Video ad view rendering overridden by host app");
                             return;
                         }
@@ -1438,11 +1751,52 @@ class AdDisplayManager {
                         VastParser.analyzeVast(adm);
                         String vastRedirectUrl = VastParser.getClickThroughUrl(adm);
 
-                        IMAPlayerHandler videoPlayer = new IMAPlayerHandler(adm, vastRedirectUrl, context);
+                        final AtomicReference<VideoSessionEnd> sessionEnd =
+                                new AtomicReference<>(VideoSessionEnd.NONE);
+
+                        BidscubeVideoAdPlayer videoPlayer =
+                                VideoAdPlayerFactory.create(context, adm, vastRedirectUrl, videoPlayerProvider);
                         int heightPx = (int) TypedValue.applyDimension(
                                 TypedValue.COMPLEX_UNIT_DIP, 300, context.getResources().getDisplayMetrics());
                         videoPlayer.setLayoutParams(new FrameLayout.LayoutParams(
                                 ViewGroup.LayoutParams.MATCH_PARENT, heightPx));
+
+                        videoPlayer.setOnVideoCompletionListener(new BidscubeVideoAdPlayer.VideoCompletionListener() {
+                            @Override
+                            public void onVideoCompleted() {
+                                if (sessionEnd.compareAndSet(VideoSessionEnd.NONE, VideoSessionEnd.COMPLETED)) {
+                                    callback.onVideoAdCompleted(placementId);
+                                    if (format == VideoAdFormat.REWARDED) {
+                                        callback.onUserRewarded(placementId);
+                                    }
+                                }
+                            }
+
+                            @Override
+                            public void onVideoSkipped() {
+                                if (sessionEnd.compareAndSet(VideoSessionEnd.NONE, VideoSessionEnd.SKIPPED)) {
+                                    callback.onVideoAdSkipped(placementId);
+                                }
+                            }
+
+                            @Override
+                            public void onVideoStarted() {
+                                callback.onVideoAdStarted(placementId);
+                            }
+
+                            @Override
+                            public void onVideoClicked() {
+                                callback.onAdClicked(placementId);
+                            }
+
+                            @Override
+                            public void onVideoError(String message) {
+                                String msg = message != null ? message : "video playback error";
+                                if (sessionEnd.compareAndSet(VideoSessionEnd.NONE, VideoSessionEnd.FAILED)) {
+                                    callback.onAdFailed(placementId, -1, msg);
+                                }
+                            }
+                        });
 
                         Button playButton = new Button(context);
                         playButton.setText("▶ PLAY VIDEO AD");
@@ -1455,12 +1809,36 @@ class AdDisplayManager {
                             playButton.setVisibility(View.GONE);
                         });
 
-                        adContainer.addView(videoPlayer);
+                        adContainer.addView(videoPlayer.asViewGroup());
                         adContainer.addView(playButton);
 
-                        if (callback != null) {
-                            callback.onAdLoaded(placementId);
-                        }
+                        callback.onAdLoaded(placementId);
+                        adContainer.post(() -> callback.onAdDisplayed(placementId));
+
+                        final boolean[] detachHandled = {false};
+                        adContainer.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+                            @Override
+                            public void onViewAttachedToWindow(View v) {
+                            }
+
+                            @Override
+                            public void onViewDetachedFromWindow(View v) {
+                                if (detachHandled[0]) {
+                                    return;
+                                }
+                                detachHandled[0] = true;
+                                try {
+                                    videoPlayer.release();
+                                } catch (Throwable ignored) {
+                                }
+                                VideoSessionEnd end = sessionEnd.get();
+                                if (end == VideoSessionEnd.NONE) {
+                                    sessionEnd.set(VideoSessionEnd.SKIPPED);
+                                    callback.onVideoAdSkipped(placementId);
+                                }
+                                callback.onAdClosed(placementId);
+                            }
+                        });
 
                         SDKLogger.d(TAG, "Video ad view created and integrated into container");
 
@@ -1473,16 +1851,14 @@ class AdDisplayManager {
                         errorText.setGravity(Gravity.CENTER);
                         adContainer.addView(errorText);
 
-                        if (callback != null) {
-                            callback.onAdFailed(placementId, -1, e.getMessage());
-                        }
+                        callback.onAdFailed(placementId, -1, e.getMessage());
                     }
                 });
             }
 
             @Override
             public void onFail(Exception e) {
-                runOnUiThread(() -> {
+                activity.runOnUiThread(() -> {
 
                     adContainer.removeView(loadingText);
 
@@ -1503,6 +1879,70 @@ class AdDisplayManager {
         });
 
         return adContainer;
+    }
+
+    /**
+     * Outstream / in-feed video view with viewability-based playback.
+     */
+    public View getOutstreamVideoAdView(String placementId, String url, AdCallback callback) {
+        SDKLogger.d(TAG, "Getting outstream video ad view: " + url);
+        Activity activity = resolveActivityContext();
+        if (activity == null) {
+            if (callback != null) {
+                callback.onAdFailed(placementId, -1, "Context is not an Activity");
+            }
+            return buildSdkErrorTextView("Context is not an Activity");
+        }
+        if (!videoAdsEnabled || !VideoAdPlayerFactory.isVideoSupported()) {
+            if (callback != null) {
+                callback.onAdFailed(placementId, ERROR_VIDEO_UNSUPPORTED, MSG_VIDEO_UNSUPPORTED);
+            }
+            return buildSdkErrorTextView(MSG_VIDEO_UNSUPPORTED);
+        }
+
+        FrameLayout placeholder = new FrameLayout(context);
+        placeholder.setLayoutParams(new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        sendAdRequest(url, new BidscubeCallback() {
+            @Override
+            public void onSuccess(int responseCode, BidscubeResponse responseBody) {
+                activity.runOnUiThread(() -> {
+                    try {
+                        String adm = sanitizeAdm(responseBody.getAdm());
+                        String clickUrl = VastParser.getClickThroughUrl(adm);
+                        View outstream = OutstreamAdViewFactory.createBoundView(
+                                context, placementId, adm, clickUrl, callback);
+                        placeholder.removeAllViews();
+                        placeholder.addView(outstream);
+                    } catch (Exception e) {
+                        if (callback != null) {
+                            callback.onAdFailed(placementId, -1, e.getMessage());
+                        }
+                    }
+                });
+            }
+
+            @Override
+            public void onFail(Exception e) {
+                activity.runOnUiThread(() -> {
+                    if (callback != null) {
+                        callback.onAdFailed(placementId, -1, e.getMessage());
+                    }
+                });
+            }
+        });
+        return placeholder;
+    }
+
+    private TextView buildSdkErrorTextView(String message) {
+        TextView tv = new TextView(context);
+        tv.setText(message);
+        tv.setTextColor(Color.WHITE);
+        tv.setPadding(16, 16, 16, 16);
+        tv.setBackgroundColor(Color.parseColor("#B00020"));
+        return tv;
     }
 
     /**
@@ -1533,7 +1973,7 @@ class AdDisplayManager {
         sendAdRequest(url, new BidscubeCallback() {
             @Override
             public void onSuccess(int responseCode, BidscubeResponse responseBody) {
-                runOnUiThread(() -> {
+                ((Activity) context).runOnUiThread(() -> {
 
                     setResponseAdPosition(responseBody.getPosition());
 
@@ -1578,21 +2018,6 @@ class AdDisplayManager {
                             NativeAd nativeAdLocal = nativeAd;
                             NativeAdView nativeAdView = new NativeAdView(context);
                             nativeAdView.setNativeAd(nativeAdLocal);
-                            nativeAdView.setOnNativeAdClickListener(new NativeAdView.OnNativeAdClickListener() {
-                                @Override
-                                public void onAdClicked(NativeAd ad) {
-                                    if (callback != null) {
-                                        callback.onAdClicked(placementId);
-                                    }
-                                }
-
-                                @Override
-                                public void onAdImageClicked(NativeAd ad) {
-                                    if (callback != null) {
-                                        callback.onAdClicked(placementId);
-                                    }
-                                }
-                            });
                             nativeAdView.setLayoutParams(new LinearLayout.LayoutParams(
                                     ViewGroup.LayoutParams.MATCH_PARENT,
                                     ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -1627,7 +2052,7 @@ class AdDisplayManager {
 
             @Override
             public void onFail(Exception e) {
-                runOnUiThread(() -> {
+                ((Activity) context).runOnUiThread(() -> {
 
                     adContainer.removeView(loadingText);
 
@@ -1734,43 +2159,21 @@ class AdDisplayManager {
     /**
      * Helper method to show native ad in dialog (full screen or windowed)
      */
-    private void showNativeAdInDialog(String placementId, String jsonData, boolean isFullScreen, String source, AdCallback callback) {
+    private void showNativeAdInDialog(String jsonData, boolean isFullScreen, String source) {
         try {
-            Activity activity = resolveActivityContext();
-            if (activity == null) {
-                if (callback != null) {
-                    callback.onAdFailed(placementId, -1, "Could not resolve Activity from Context");
-                }
-                return;
-            }
 
             NativeAd nativeAd = NativeAdParser.parseFromAdm(jsonData);
             if (nativeAd != null) {
 
-                NativeAdView nativeAdView = new NativeAdView(activity);
+                NativeAdView nativeAdView = new NativeAdView(context);
 
                 nativeAdView.setNativeAd(nativeAd);
-                nativeAdView.setOnNativeAdClickListener(new NativeAdView.OnNativeAdClickListener() {
-                    @Override
-                    public void onAdClicked(NativeAd ad) {
-                        if (callback != null) {
-                            callback.onAdClicked(placementId);
-                        }
-                    }
-
-                    @Override
-                    public void onAdImageClicked(NativeAd ad) {
-                        if (callback != null) {
-                            callback.onAdClicked(placementId);
-                        }
-                    }
-                });
 
                 Dialog dialog;
                 if (isFullScreen) {
-                    dialog = new Dialog(activity, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
+                    dialog = new Dialog(context, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
                 } else {
-                    dialog = new Dialog(activity);
+                    dialog = new Dialog(context);
                 }
 
                 if (isFullScreen) {
@@ -1779,13 +2182,13 @@ class AdDisplayManager {
                             ViewGroup.LayoutParams.WRAP_CONTENT));
                 }
 
-                Button closeBtn = new Button(activity);
+                Button closeBtn = new Button(context);
                 closeBtn.setText("Close");
                 closeBtn.setBackgroundColor(0xFFF44336);
                 closeBtn.setTextColor(Color.WHITE);
                 closeBtn.setOnClickListener(v -> dialog.dismiss());
 
-                LinearLayout container = new LinearLayout(activity);
+                LinearLayout container = new LinearLayout(context);
                 container.setOrientation(LinearLayout.VERTICAL);
                 container.setPadding(isFullScreen ? 32 : 16, isFullScreen ? 32 : 16,
                         isFullScreen ? 32 : 16, isFullScreen ? 32 : 16);
@@ -1809,18 +2212,9 @@ class AdDisplayManager {
                     }
                 }
 
-                dialog.setOnDismissListener(d -> {
-                    if (callback != null) {
-                        callback.onAdClosed(placementId);
-                    }
-                });
                 dialog.show();
 
                 currentNativeAd = nativeAdView;
-                if (callback != null) {
-                    callback.onAdLoaded(placementId);
-                    callback.onAdDisplayed(placementId);
-                }
 
                 SDKLogger.d(TAG, "Native ad displayed successfully from " + source + " in " +
                         (isFullScreen ? "full screen" : "windowed") + " mode");
@@ -1829,17 +2223,11 @@ class AdDisplayManager {
                 SDKLogger.e(TAG, "Failed to parse native ad from " + source);
                 Dialog errorDialog = new Dialog(context);
                 showNativeAdErrorDialog(errorDialog, "Failed to parse native ad from " + source);
-                if (callback != null) {
-                    callback.onAdFailed(placementId, -1, "Failed to parse native ad from " + source);
-                }
             }
         } catch (Exception e) {
             SDKLogger.e(TAG, "Error showing native ad from " + source + ": " + e.getMessage());
             Dialog errorDialog = new Dialog(context);
             showNativeAdErrorDialog(errorDialog, "Error showing native ad from " + source + ": " + e.getMessage());
-            if (callback != null) {
-                callback.onAdFailed(placementId, -1, e.getMessage());
-            }
         }
     }
 
@@ -1875,12 +2263,15 @@ class AdDisplayManager {
 
         // Remove any overlay container we added to the activity
         try {
-            removeOverlayFromParent();
+            if (overlayContainer != null && overlayContainer.getParent() instanceof ViewGroup) {
+                ((ViewGroup) overlayContainer.getParent()).removeView(overlayContainer);
+            }
         } catch (Throwable ignored) {
         }
+        overlayContainer = null;
 
-        Activity activity = resolveActivityContext();
-        if (activity != null) {
+        if (context instanceof Activity) {
+            Activity activity = (Activity) context;
             activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
             activity.getWindow().getDecorView().setSystemUiVisibility(
                     View.SYSTEM_UI_FLAG_VISIBLE);

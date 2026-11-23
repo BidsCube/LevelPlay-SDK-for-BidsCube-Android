@@ -16,12 +16,13 @@ public class DeviceInfo {
     private final String ifa;
     private final int dnt;
     private final String appVersion;
+    /** Publisher user ID for SSP {@code user_id} / postbacks; may be null. */
+    private final String userId;
 
     private final int gdpr;
     private final String gdprConsent;
     private final String usPrivacy;
     private final boolean coppa;
-    private final String userId;
 
     private static final int DEFAULT_GDPR = 0;
     private static final String DEFAULT_GDPR_CONSENT = "";
@@ -33,9 +34,8 @@ public class DeviceInfo {
      */
     public DeviceInfo(String bundle, String appName, String appStoreUrl, String language,
                       int deviceWidth, int deviceHeight, String userAgent, String ifa,
-                      int dnt, String appVersion,
-                      int gdpr, String gdprConsent, String usPrivacy, boolean coppa,
-                      String userId) {
+                      int dnt, String appVersion, String userId,
+                      int gdpr, String gdprConsent, String usPrivacy, boolean coppa) {
         this.bundle = bundle;
         this.appName = appName;
         this.appStoreUrl = appStoreUrl;
@@ -46,23 +46,23 @@ public class DeviceInfo {
         this.ifa = ifa;
         this.dnt = dnt;
         this.appVersion = appVersion;
+        this.userId = userId;
         this.gdpr = gdpr;
         this.gdprConsent = gdprConsent;
         this.usPrivacy = usPrivacy;
         this.coppa = coppa;
-        this.userId = userId;
     }
 
     /**
-     * Constructor with GDPR/CCPA/COPPA and optional publisher user id.
+     * Full constructor without publisher user ID (null).
      */
     public DeviceInfo(String bundle, String appName, String appStoreUrl, String language,
                       int deviceWidth, int deviceHeight, String userAgent, String ifa,
                       int dnt, String appVersion,
                       int gdpr, String gdprConsent, String usPrivacy, boolean coppa) {
         this(bundle, appName, appStoreUrl, language, deviceWidth, deviceHeight,
-                userAgent, ifa, dnt, appVersion,
-                gdpr, gdprConsent, usPrivacy, coppa, null);
+                userAgent, ifa, dnt, appVersion, null,
+                gdpr, gdprConsent, usPrivacy, coppa);
     }
 
     /**
@@ -72,8 +72,8 @@ public class DeviceInfo {
                       int deviceWidth, int deviceHeight, String userAgent, String ifa,
                       int dnt, String appVersion) {
         this(bundle, appName, appStoreUrl, language, deviceWidth, deviceHeight,
-                userAgent, ifa, dnt, appVersion,
-                DEFAULT_GDPR, DEFAULT_GDPR_CONSENT, DEFAULT_US_PRIVACY, DEFAULT_COPPA, null);
+                userAgent, ifa, dnt, appVersion, null,
+                DEFAULT_GDPR, DEFAULT_GDPR_CONSENT, DEFAULT_US_PRIVACY, DEFAULT_COPPA);
     }
 
     public String getBundle() {
@@ -116,6 +116,11 @@ public class DeviceInfo {
         return appVersion;
     }
 
+    /** Publisher user ID for {@code user_id} query param; may be null. */
+    public String getUserId() {
+        return userId;
+    }
+
     public String getGdpr() {
         return String.valueOf(gdpr);
     }
@@ -130,19 +135,5 @@ public class DeviceInfo {
 
     public String isCoppa() {
         return coppa ? "1" : "0";
-    }
-
-    public String getUserId() {
-        return userId;
-    }
-
-    /**
-     * Copy with a different publisher user id (for runtime {@code BidscubeSDK.setUserId}).
-     */
-    public DeviceInfo withUserId(String newUserId) {
-        return new DeviceInfo(
-                bundle, appName, appStoreUrl, language,
-                deviceWidth, deviceHeight, userAgent, ifa, dnt, appVersion,
-                gdpr, gdprConsent, usPrivacy, coppa, newUserId);
     }
 }

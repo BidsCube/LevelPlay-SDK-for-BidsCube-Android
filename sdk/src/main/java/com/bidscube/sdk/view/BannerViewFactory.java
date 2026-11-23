@@ -4,29 +4,44 @@ import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.webkit.WebChromeClient;
+import android.view.View;
 import android.view.ViewGroup;
 import android.view.MotionEvent;
+import com.bidscube.sdk.utils.AdmPayloadUtils;
 import com.bidscube.sdk.utils.SDKLogger;
 
 public class BannerViewFactory {
 
-    public interface BannerInteractionListener {
-        void onAdClicked(String url);
-    }
+    /**
+     * After broad {@code #ad-root * { width:100% }} rules, 1×1 trackers become huge broken tiles — hide by URL and size.
+     */
+    private static final String AD_WEBVIEW_TRACKING_IMG_CSS =
+            "#ad-root img[src*=\"t=impr\"],#ad-root img[src*=\"t=check\"],"
+                    + "#ad-root img[width=\"1\"],#ad-root img[height=\"1\"],#ad-root img[width='1'],#ad-root img[height='1']{"
+                    + "display:none!important;width:0!important;height:0!important;max-width:0!important;max-height:0!important;"
+                    + "visibility:hidden!important;opacity:0!important;pointer-events:none!important;position:absolute!important;"
+                    + "margin:0!important;padding:0!important;}";
+
+    private static final String JS_REMOVE_TRACKING_AND_TINY_IMGS =
+            "(function(){try{var imgs=document.querySelectorAll('img');for(var i=imgs.length-1;i>=0;i--){var im=imgs[i];"
+                    + "var src=(im.getAttribute('src')||'').toLowerCase();"
+                    + "if(src.indexOf('t=impr')>=0||src.indexOf('t=check')>=0){if(im.parentNode)im.parentNode.removeChild(im);continue;}"
+                    + "var w=im.naturalWidth||parseInt(im.getAttribute('width')||'0',10)||im.width;"
+                    + "var h=im.naturalHeight||parseInt(im.getAttribute('height')||'0',10)||im.height;"
+                    + "if((w&&w<=2)||(h&&h<=2)){if(im.parentNode)im.parentNode.removeChild(im);continue;}"
+                    + "var st=(im.getAttribute('style')||'').toLowerCase();"
+                    + "if(st.indexOf('position:absolute')>=0&&(st.indexOf('width:1px')>=0||st.indexOf('height:1px')>=0)){if(im.parentNode)im.parentNode.removeChild(im);}"
+                    + "}}catch(e){}})();";
 
     @SuppressLint("SetJavaScriptEnabled")
     public static WebView createBanner(Context context, String adHtml) {
-        return createBanner(context, adHtml, null);
-    }
-
-    @SuppressLint("SetJavaScriptEnabled")
-    public static WebView createBanner(Context context, String adHtml, BannerInteractionListener interactionListener) {
         WebView webView = new WebView(context);
 
         // Default the WebView to match parent width but wrap content height so
@@ -57,6 +72,7 @@ public class BannerViewFactory {
         int minHeightPx = (int) (minHeightDp * context.getResources().getDisplayMetrics().density + 0.5f);
         try { webView.setMinimumHeight(minHeightPx); } catch (Throwable ignored) {}
         try { webView.setVisibility(android.view.View.VISIBLE); } catch (Throwable ignored) {}
+        applyTelevisionFocusIfNeeded(context, webView);
 
         // Disable scrollbars and prevent WebView fling/scroll gestures from moving the parent ScrollView
         try { webView.setVerticalScrollBarEnabled(false); webView.setHorizontalScrollBarEnabled(false); } catch (Throwable ignored) {}
@@ -86,9 +102,6 @@ public class BannerViewFactory {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 String url = request.getUrl().toString();
-                if (interactionListener != null) {
-                    interactionListener.onAdClicked(url);
-                }
                 Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
                 view.getContext().startActivity(intent);
                 return true;
@@ -170,8 +183,14 @@ public class BannerViewFactory {
                     }, 800);
                     // Additional cleanup: remove tiny/tracking images that may appear under the creative
                     try {
-                        String removeTinyImgsJs = "(function(){try{var imgs=document.getElementsByTagName('img'); for(var i=imgs.length-1;i>=0;i--){var im=imgs[i]; try{var w=im.naturalWidth||im.width; var h=im.naturalHeight||im.height; if((w&&w<=2)||(h&&h<=2)){ im.parentNode&&im.parentNode.removeChild(im); } else { var s=(im.getAttribute('style')||'').toLowerCase(); if(s.indexOf('position: absolute')!==-1 && (s.indexOf('width:1px')!==-1||s.indexOf('height:1px')!==-1)){ im.parentNode&&im.parentNode.removeChild(im); } } }catch(e){} } }catch(e){} })();";
+                        String removeTinyImgsJs = JS_REMOVE_TRACKING_AND_TINY_IMGS;
                         view.evaluateJavascript(removeTinyImgsJs, null);
+                        view.postDelayed(() -> {
+                            try {
+                                view.evaluateJavascript(JS_REMOVE_TRACKING_AND_TINY_IMGS, null);
+                            } catch (Throwable ignored) {
+                            }
+                        }, 650);
                     } catch (Throwable ignored) {}
                  } catch (Throwable ignored) {
                  }
@@ -216,6 +235,12 @@ public class BannerViewFactory {
         webView.post(() -> {
              // Preprocess adHtml: if it contains a document.write(...) wrapper, try to extract inner HTML
              String content = adHtml != null ? adHtml : "";
+            content = AdmPayloadUtils.unwrapJsonAdmEnvelope(content);
+            content = AdmPayloadUtils.decodeLiteralUnicodeEscapes(content);
+            content = AdmPayloadUtils.stripInterTagJsonTextJunk(content);
+            content = AdmPayloadUtils.extractEmbeddedAdmJsonFromCreative(content);
+            content = AdmPayloadUtils.stripInterTagJsonTextJunk(content);
+            content = AdmPayloadUtils.stripTrailingJsonCloseAfterHtml(content);
             SDKLogger.d("BannerViewFactory", "createBanner called, admLen=" + (adHtml != null ? adHtml.length() : 0));
 
             String lower = content.toLowerCase();
@@ -256,6 +281,9 @@ public class BannerViewFactory {
                 }
             }
 
+            content = AdmPayloadUtils.stripInterTagJsonTextJunk(content);
+            content = AdmPayloadUtils.stripTrailingJsonCloseAfterHtml(content);
+
             // Remove inline style attributes so our CSS and JS can normalize sizing and positioning.
             // This helps with creatives that embed fixed pixel widths/heights or negative margins.
             try {
@@ -265,6 +293,8 @@ public class BannerViewFactory {
                 // Remove obvious 1x1 tracking images and absolutely positioned 1px beacons
                 content = content.replaceAll("(?i)<img[^>]*(?:width\\s*=\\s*['\"]?1['\"]?|height\\s*=\\s*['\"]?1['\"]?)[^>]*>", "");
                 content = content.replaceAll("(?i)<img[^>]*style=['\"][^'\"]*(?:position\\s*:\\s*absolute|width\\s*:\\s*1px|height\\s*:\\s*1px)[^'\"]*['\"][^>]*>", "");
+                content = content.replaceAll("(?i)<img\\b[^>]*t=impr[^>]*>", "");
+                content = content.replaceAll("(?i)<img\\b[^>]*t=check[^>]*>", "");
             } catch (Throwable ignored) {
             }
 
@@ -294,6 +324,7 @@ public class BannerViewFactory {
                     + "display:block !important;"
                     + "max-width:100% !important;"
                     + "}");
+            sb.append(AD_WEBVIEW_TRACKING_IMG_CSS);
 
 
             /* --- AdChoices / i-icon wrapper override --- */
@@ -322,9 +353,8 @@ public class BannerViewFactory {
             String finalHtml = sb.toString();
             SDKLogger.d("BannerViewFactory", "Loading finalHtml length=" + finalHtml.length());
 
-            // Use a non-null base URL so relative resources and external script tags are allowed to load.
-            String base = "https://adcontent.local/";
-            webView.loadDataWithBaseURL(base, finalHtml, "text/html", "utf-8", null);
+            // baseURL null matches iOS WKWebView loadHTMLString(..., baseURL: nil).
+            webView.loadDataWithBaseURL(null, finalHtml, "text/html", "utf-8", null);
 
         });
 
@@ -333,11 +363,6 @@ public class BannerViewFactory {
 
     @SuppressLint("SetJavaScriptEnabled")
     public static WebView createBanner(Context context, String adHtml, int heightDp) {
-        return createBanner(context, adHtml, heightDp, null);
-    }
-
-    @SuppressLint("SetJavaScriptEnabled")
-    public static WebView createBanner(Context context, String adHtml, int heightDp, BannerInteractionListener interactionListener) {
         WebView webView = new WebView(context);
 
         // Set the WebView height to the specified value in dp, with matching parent width
@@ -368,6 +393,7 @@ public class BannerViewFactory {
         int minHeightPx = (int) (minHeightDp * context.getResources().getDisplayMetrics().density + 0.5f);
         try { webView.setMinimumHeight(minHeightPx); } catch (Throwable ignored) {}
         try { webView.setVisibility(android.view.View.VISIBLE); } catch (Throwable ignored) {}
+        applyTelevisionFocusIfNeeded(context, webView);
 
         // Disable scrollbars and prevent WebView fling/scroll gestures from moving the parent ScrollView
         try { webView.setVerticalScrollBarEnabled(false); webView.setHorizontalScrollBarEnabled(false); } catch (Throwable ignored) {}
@@ -397,9 +423,6 @@ public class BannerViewFactory {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 String url = request.getUrl().toString();
-                if (interactionListener != null) {
-                    interactionListener.onAdClicked(url);
-                }
                 Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
                 view.getContext().startActivity(intent);
                 return true;
@@ -481,8 +504,14 @@ public class BannerViewFactory {
                     }, 800);
                     // Additional cleanup: remove tiny/tracking images that may appear under the creative
                     try {
-                        String removeTinyImgsJs = "(function(){try{var imgs=document.getElementsByTagName('img'); for(var i=imgs.length-1;i>=0;i--){var im=imgs[i]; try{var w=im.naturalWidth||im.width; var h=im.naturalHeight||im.height; if((w&&w<=2)||(h&&h<=2)){ im.parentNode&&im.parentNode.removeChild(im); } else { var s=(im.getAttribute('style')||'').toLowerCase(); if(s.indexOf('position: absolute')!==-1 && (s.indexOf('width:1px')!==-1||s.indexOf('height:1px')!==-1)){ im.parentNode&&im.parentNode.removeChild(im); } } }catch(e){} } }catch(e){} })();";
+                        String removeTinyImgsJs = JS_REMOVE_TRACKING_AND_TINY_IMGS;
                         view.evaluateJavascript(removeTinyImgsJs, null);
+                        view.postDelayed(() -> {
+                            try {
+                                view.evaluateJavascript(JS_REMOVE_TRACKING_AND_TINY_IMGS, null);
+                            } catch (Throwable ignored) {
+                            }
+                        }, 650);
                     } catch (Throwable ignored) {}
                  } catch (Throwable ignored) {
                  }
@@ -527,6 +556,12 @@ public class BannerViewFactory {
         webView.post(() -> {
              // Preprocess adHtml: if it contains a document.write(...) wrapper, try to extract inner HTML
              String content = adHtml != null ? adHtml : "";
+            content = AdmPayloadUtils.unwrapJsonAdmEnvelope(content);
+            content = AdmPayloadUtils.decodeLiteralUnicodeEscapes(content);
+            content = AdmPayloadUtils.stripInterTagJsonTextJunk(content);
+            content = AdmPayloadUtils.extractEmbeddedAdmJsonFromCreative(content);
+            content = AdmPayloadUtils.stripInterTagJsonTextJunk(content);
+            content = AdmPayloadUtils.stripTrailingJsonCloseAfterHtml(content);
             SDKLogger.d("BannerViewFactory", "createBanner called, admLen=" + (adHtml != null ? adHtml.length() : 0));
 
             String lower = content.toLowerCase();
@@ -567,6 +602,9 @@ public class BannerViewFactory {
                 }
             }
 
+            content = AdmPayloadUtils.stripInterTagJsonTextJunk(content);
+            content = AdmPayloadUtils.stripTrailingJsonCloseAfterHtml(content);
+
             // Remove inline style attributes so our CSS and JS can normalize sizing and positioning.
             // This helps with creatives that embed fixed pixel widths/heights or negative margins.
             try {
@@ -576,6 +614,8 @@ public class BannerViewFactory {
                 // Remove obvious 1x1 tracking images and absolutely positioned 1px beacons
                 content = content.replaceAll("(?i)<img[^>]*(?:width\\s*=\\s*['\"]?1['\"]?|height\\s*=\\s*['\"]?1['\"]?)[^>]*>", "");
                 content = content.replaceAll("(?i)<img[^>]*style=['\"][^'\"]*(?:position\\s*:\\s*absolute|width\\s*:\\s*1px|height\\s*:\\s*1px)[^'\"]*['\"][^>]*>", "");
+                content = content.replaceAll("(?i)<img\\b[^>]*t=impr[^>]*>", "");
+                content = content.replaceAll("(?i)<img\\b[^>]*t=check[^>]*>", "");
             } catch (Throwable ignored) {
             }
 
@@ -605,6 +645,7 @@ public class BannerViewFactory {
                     + "display:block !important;"
                     + "max-width:100% !important;"
                     + "}");
+            sb.append(AD_WEBVIEW_TRACKING_IMG_CSS);
 
 
             /* --- AdChoices / i-icon wrapper override --- */
@@ -633,12 +674,38 @@ public class BannerViewFactory {
             String finalHtml = sb.toString();
             SDKLogger.d("BannerViewFactory", "Loading finalHtml length=" + finalHtml.length());
 
-            // Use a non-null base URL so relative resources and external script tags are allowed to load.
-            String base = "https://adcontent.local/";
-            webView.loadDataWithBaseURL(base, finalHtml, "text/html", "utf-8", null);
+            // baseURL null matches iOS WKWebView loadHTMLString(..., baseURL: nil).
+            webView.loadDataWithBaseURL(null, finalHtml, "text/html", "utf-8", null);
 
         });
 
         return webView;
+    }
+
+    /**
+     * On Leanback/TV, put the view into the D-pad focus chain with a visible focus ring.
+     * Does not stretch creatives or change mobile focus behavior.
+     */
+    public static void applyTelevisionFocusIfNeeded(Context context, View view) {
+        try {
+            if (view == null || !com.bidscube.sdk.video.VideoUiDefaults.isTelevision(context)) {
+                return;
+            }
+            view.setFocusable(true);
+            view.setFocusableInTouchMode(true);
+            GradientDrawable focused = new GradientDrawable();
+            focused.setColor(Color.TRANSPARENT);
+            focused.setStroke(
+                    (int) (3 * context.getResources().getDisplayMetrics().density + 0.5f),
+                    Color.WHITE);
+            GradientDrawable normal = new GradientDrawable();
+            normal.setColor(Color.TRANSPARENT);
+            android.graphics.drawable.StateListDrawable states =
+                    new android.graphics.drawable.StateListDrawable();
+            states.addState(new int[]{android.R.attr.state_focused}, focused);
+            states.addState(new int[]{}, normal);
+            view.setForeground(states);
+        } catch (Throwable ignored) {
+        }
     }
 }

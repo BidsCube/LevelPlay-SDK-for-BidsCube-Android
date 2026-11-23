@@ -36,15 +36,8 @@ public class ImageAdUrlBuilder {
                .appendQueryParameter("ifa", deviceInfo.getIfa())
                .appendQueryParameter("dnt", String.valueOf(deviceInfo.getDnt()));
 
-        appendUserId(builder, deviceInfo);
-        
-        return builder.build();
-    }
+        AdUrlParams.appendUserId(builder, deviceInfo);
 
-    private static void appendUserId(Uri.Builder builder, DeviceInfo deviceInfo) {
-        String userId = deviceInfo.getUserId();
-        if (userId != null && !userId.trim().isEmpty()) {
-            builder.appendQueryParameter("user_id", userId);
-        }
+        return builder.build();
     }
 }

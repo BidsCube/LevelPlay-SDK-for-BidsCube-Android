@@ -19,6 +19,8 @@ import org.jetbrains.annotations.NotNull;
 
 public class BidscubeCustomBanner extends BaseBanner<BidscubeCustomAdapter> {
 
+    private View loadedView;
+
     public BidscubeCustomBanner(NetworkSettings networkSettings) {
         super(networkSettings);
     }
@@ -36,10 +38,12 @@ public class BidscubeCustomBanner extends BaseBanner<BidscubeCustomAdapter> {
             return;
         }
 
-        BannerLoadCallback callback = new BannerLoadCallback(listener, activity, bannerSize);
+        releaseLoadedView();
+        BannerLoadCallback callback = new BannerLoadCallback(listener, activity, bannerSize, this);
         try {
             BidscubeSDK.setActivity(activity);
             View adView = BidscubeSDK.getImageAdView(placementId, callback);
+            BidscubeLevelPlayTelevision.prepareBanner(activity, adView);
             callback.attachView(adView);
         } catch (Throwable throwable) {
             listener.onAdLoadFailed(AdapterErrorType.ADAPTER_ERROR_TYPE_INTERNAL, AdapterErrors.ADAPTER_ERROR_INTERNAL, throwable.getMessage());
@@ -48,49 +52,104 @@ public class BidscubeCustomBanner extends BaseBanner<BidscubeCustomAdapter> {
 
     @Override
     public void destroyAd(@NotNull AdData adData) {
-        // SDK manages banner view lifecycle. Nothing to release explicitly here.
+        releaseLoadedView();
+    }
+
+    void holdView(View view) {
+        loadedView = view;
+    }
+
+    private void releaseLoadedView() {
+        View view = loadedView;
+        loadedView = null;
+        BidscubeLevelPlayState.releaseAdView(view);
     }
 
     private static final class BannerLoadCallback implements AdCallback {
         private final BannerAdListener listener;
         private final Activity activity;
         private final ISBannerSize bannerSize;
+        private final BidscubeCustomBanner owner;
         private volatile boolean didLoad;
-        private volatile boolean finished;
+        private volatile boolean loadFinished;
+        private volatile boolean opened;
+        private volatile boolean pendingOpened;
         private volatile View adView;
 
-        private BannerLoadCallback(BannerAdListener listener, Activity activity, ISBannerSize bannerSize) {
+        private BannerLoadCallback(BannerAdListener listener, Activity activity, ISBannerSize bannerSize, BidscubeCustomBanner owner) {
             this.listener = listener;
             this.activity = activity;
             this.bannerSize = bannerSize;
+            this.owner = owner;
         }
 
         void attachView(View view) {
             this.adView = view;
+            owner.holdView(view);
             maybeDispatchLoaded();
         }
 
         private void maybeDispatchLoaded() {
-            if (finished || !didLoad || adView == null) return;
-            finished = true;
+            if (loadFinished || !didLoad || adView == null) {
+                return;
+            }
+            loadFinished = true;
+            final View view = adView;
+            view.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+                @Override
+                public void onViewAttachedToWindow(View v) {
+                    noteDisplayed();
+                }
+
+                @Override
+                public void onViewDetachedFromWindow(View v) {
+                }
+            });
+            if (view.isAttachedToWindow()) {
+                pendingOpened = true;
+            }
             final FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(resolveWidth(), resolveHeight());
             params.gravity = Gravity.CENTER;
             BidscubeLevelPlayState.runOnMain(() -> {
-                listener.onAdLoadSuccess(adView, params);
-                listener.onAdOpened();
+                listener.onAdLoadSuccess(view, params);
+                dispatchOpened();
             });
+        }
+
+        private void noteDisplayed() {
+            pendingOpened = true;
+            dispatchOpened();
+        }
+
+        private void dispatchOpened() {
+            if (!loadFinished || !pendingOpened) {
+                return;
+            }
+            synchronized (this) {
+                if (opened) {
+                    return;
+                }
+                opened = true;
+            }
+            BidscubeLevelPlayState.runOnMain(listener::onAdOpened);
         }
 
         private int resolveWidth() {
             String description = bannerSize.getDescription();
-            if ("RECTANGLE".equalsIgnoreCase(description)) return dp(300);
+            if ("RECTANGLE".equalsIgnoreCase(description)) {
+                return dp(300);
+            }
             return dp(320);
         }
 
         private int resolveHeight() {
             String description = bannerSize.getDescription();
-            if ("LARGE".equalsIgnoreCase(description)) return dp(90);
-            if ("RECTANGLE".equalsIgnoreCase(description)) return dp(250);
+            if ("LARGE".equalsIgnoreCase(description)) {
+                return dp(90);
+            }
+            if ("RECTANGLE".equalsIgnoreCase(description)) {
+                return dp(250);
+            }
             if ("SMART".equalsIgnoreCase(description)) {
                 int screenWidth = activity.getResources().getConfiguration().screenWidthDp;
                 return dp(screenWidth > 720 ? 90 : 50);
@@ -115,11 +174,12 @@ public class BidscubeCustomBanner extends BaseBanner<BidscubeCustomAdapter> {
 
         @Override
         public void onAdDisplayed(String placementId) {
+            noteDisplayed();
         }
 
         @Override
         public void onAdClicked(String placementId) {
-            if (finished) {
+            if (loadFinished) {
                 BidscubeLevelPlayState.runOnMain(listener::onAdClicked);
             }
         }
@@ -130,10 +190,16 @@ public class BidscubeCustomBanner extends BaseBanner<BidscubeCustomAdapter> {
 
         @Override
         public void onAdFailed(String placementId, int errorCode, String errorMessage) {
-            if (finished) return;
-            finished = true;
+            if (loadFinished) {
+                return;
+            }
+            loadFinished = true;
             BidscubeLevelPlayState.runOnMain(() ->
-                    listener.onAdLoadFailed(AdapterErrorType.ADAPTER_ERROR_TYPE_NO_FILL, errorCode != 0 ? errorCode : AdapterErrors.ADAPTER_ERROR_INTERNAL, errorMessage)
+                    listener.onAdLoadFailed(
+                            BidscubeLevelPlayErrors.loadErrorType(errorCode, errorMessage),
+                            BidscubeLevelPlayErrors.errorCode(errorCode),
+                            errorMessage
+                    )
             );
         }
     }

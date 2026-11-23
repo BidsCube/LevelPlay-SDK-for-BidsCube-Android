@@ -6,6 +6,9 @@ import android.content.pm.PackageManager;
 import android.os.Build;
 import android.webkit.WebSettings;
 
+import com.bidscube.sdk.openrtb.PodDurationValidationMode;
+import com.bidscube.sdk.video.PodSkipPolicy;
+
 /**
  * Configuration class for the Bidscube SDK
  */
@@ -16,6 +19,8 @@ public class SDKConfig {
     private final String appVersion;
     private final String language;
     private final String userAgent;
+    /** Publisher user ID sent to SSP as {@code user_id} for postbacks. */
+    private final String userId;
     private final boolean enableLogging;
     private final boolean enableDebugMode;
     private final int defaultAdTimeout;
@@ -27,8 +32,28 @@ public class SDKConfig {
     private final String usPrivacy;
     private final Boolean coppa;
 
-    /** Publisher user id forwarded to SSP as query param {@code user_id} (for postback). */
-    private final String userId;
+    /** Optional; when null the SDK uses {@code new VideoView(context)} for IMA playback. */
+    private final VideoPlayerProvider videoPlayerProvider;
+
+    /**
+     * When {@code false} (default), VAST/IMA video paths are not used. For image/native-only and minimal APK, keep
+     * {@code false} and depend on {@code com.bidscube:bidscube-sdk-lite-no-video}.
+     * Set {@code true} for video with {@code com.bidscube:bidscube-sdk-full-video} (Media3 + IMA for wrapper tags).
+     */
+    private final boolean videoAdsEnabled;
+
+    /**
+     * When {@code true}, fullscreen video ads close automatically after complete/skip
+     * (no end card / last frame). Default {@code false}.
+     */
+    private final boolean autoClose;
+
+    /** OpenRTB-like podded response parsing (response-side only; not an OpenRTB bid client). */
+    private final boolean openRtbPodMetadataEnabled;
+    private final PodDurationValidationMode videoPodDurationValidationMode;
+    private final PodSkipPolicy videoPodSkipPolicy;
+    private final boolean videoPodContinueOnSlotError;
+    private final boolean videoPodShowCounter;
 
     private SDKConfig(Builder builder) {
         this.appId = builder.appId;
@@ -36,6 +61,7 @@ public class SDKConfig {
         this.appVersion = builder.appVersion;
         this.language = builder.language;
         this.userAgent = builder.userAgent;
+        this.userId = builder.userId;
         this.enableLogging = builder.enableLogging;
         this.enableDebugMode = builder.enableDebugMode;
         this.defaultAdTimeout = builder.defaultAdTimeout;
@@ -44,7 +70,14 @@ public class SDKConfig {
         this.gdprConsent = builder.gdprConsent;
         this.usPrivacy = builder.usPrivacy;
         this.coppa = builder.coppa;
-        this.userId = builder.userId;
+        this.videoPlayerProvider = builder.videoPlayerProvider;
+        this.videoAdsEnabled = builder.videoAdsEnabled;
+        this.autoClose = builder.autoClose;
+        this.openRtbPodMetadataEnabled = builder.openRtbPodMetadataEnabled;
+        this.videoPodDurationValidationMode = builder.videoPodDurationValidationMode;
+        this.videoPodSkipPolicy = builder.videoPodSkipPolicy;
+        this.videoPodContinueOnSlotError = builder.videoPodContinueOnSlotError;
+        this.videoPodShowCounter = builder.videoPodShowCounter;
     }
 
     public String getAppId() {
@@ -65,6 +98,13 @@ public class SDKConfig {
 
     public String getUserAgent() {
         return userAgent;
+    }
+
+    /**
+     * Publisher-provided user ID (nullable). Sent as {@code user_id} on ad requests for server postbacks.
+     */
+    public String getUserId() {
+        return userId;
     }
 
     public boolean isEnableLogging() {
@@ -100,17 +140,53 @@ public class SDKConfig {
     }
 
     /**
-     * Publisher user id sent to the server as {@code user_id} on ad requests.
+     * Custom {@link VideoView} factory for IMA video ads, or null for the built-in player.
      */
-    public String getUserId() {
-        return userId;
+    public VideoPlayerProvider getVideoPlayerProvider() {
+        return videoPlayerProvider;
+    }
+
+    public boolean isVideoAdsEnabled() {
+        return videoAdsEnabled;
     }
 
     /**
-     * Get the SDK version from environment variable or default to 1.0.1 (align with published AAR / LevelPlay adapter).
+     * When {@code true}, fullscreen video closes automatically after complete/skip —
+     * no end card or last-frame hold. Default {@code false}.
+     */
+    public boolean isAutoClose() {
+        return autoClose;
+    }
+
+    /**
+     * When {@code true}, the SDK parses OpenRTB-like pod fields from SSP JSON responses
+     * ({@code slotinpod}, {@code poddur}, etc.). Does not enable OpenRTB bid requests.
+     */
+    public boolean isOpenRtbPodMetadataEnabled() {
+        return openRtbPodMetadataEnabled;
+    }
+
+    public PodDurationValidationMode getVideoPodDurationValidationMode() {
+        return videoPodDurationValidationMode;
+    }
+
+    public PodSkipPolicy getVideoPodSkipPolicy() {
+        return videoPodSkipPolicy;
+    }
+
+    public boolean isVideoPodContinueOnSlotError() {
+        return videoPodContinueOnSlotError;
+    }
+
+    public boolean isVideoPodShowCounter() {
+        return videoPodShowCounter;
+    }
+
+    /**
+     * Get the SDK version from environment variable or default to 1.2.12
      */
     private static String getSDKVersion() {
-        return System.getenv().getOrDefault("BidscubeVersion", "1.0.2");
+        return System.getenv().getOrDefault("BidscubeVersion", "1.2.12");
     }
 
     /**
@@ -122,17 +198,29 @@ public class SDKConfig {
         private String appVersion;
         private String language = "en";
         private String userAgent;
+        private String userId = null;
         private boolean enableLogging = true;
         private boolean enableDebugMode = false;
         private int defaultAdTimeout = 15000;
-        private String defaultAdPosition = "UNKNOWN";
+        private String defaultAdPosition = "FULL_SCREEN";
 
         // Consent parameters (null means use ConsentManager defaults)
         private Integer gdpr = null;
         private String gdprConsent = null;
         private String usPrivacy = null;
         private Boolean coppa = null;
-        private String userId = null;
+
+        private VideoPlayerProvider videoPlayerProvider = null;
+
+        private boolean videoAdsEnabled = false;
+
+        private boolean autoClose = false;
+
+        private boolean openRtbPodMetadataEnabled = true;
+        private PodDurationValidationMode videoPodDurationValidationMode = PodDurationValidationMode.LENIENT;
+        private PodSkipPolicy videoPodSkipPolicy = PodSkipPolicy.SKIP_CURRENT_AND_CONTINUE;
+        private boolean videoPodContinueOnSlotError = true;
+        private boolean videoPodShowCounter = true;
 
         /**
          * Create a new Builder with automatic app detection
@@ -231,6 +319,19 @@ public class SDKConfig {
         }
 
         /**
+         * Publisher user ID forwarded to the SSP as query parameter {@code user_id}
+         * (used for server-side postbacks). Optional; omit or pass null/blank to skip.
+         */
+        public Builder userId(String userId) {
+            if (userId == null || userId.trim().isEmpty()) {
+                this.userId = null;
+            } else {
+                this.userId = userId.trim();
+            }
+            return this;
+        }
+
+        /**
          * Enable or disable logging
          */
         public Builder enableLogging(boolean enableLogging) {
@@ -255,7 +356,7 @@ public class SDKConfig {
         }
 
         /**
-         * Set default ad position
+         * Set default ad position. Default {@code FULL_SCREEN} (video interstitials open fullscreen).
          */
         public Builder defaultAdPosition(String position) {
             this.defaultAdPosition = position;
@@ -295,10 +396,68 @@ public class SDKConfig {
         }
 
         /**
-         * Set publisher user id. Sent to SSP as query parameter {@code user_id} for postback.
+         * Supply a custom {@link VideoView} implementation for IMA video ads (e.g. subclass with app-specific
+         * buffering or analytics). When omitted, the SDK creates a standard {@link android.widget.VideoView}.
+         * Ignored when {@link #videoAdsEnabled(boolean)} is {@code false}.
          */
-        public Builder userId(String userId) {
-            this.userId = userId;
+        public Builder videoPlayerProvider(VideoPlayerProvider videoPlayerProvider) {
+            this.videoPlayerProvider = videoPlayerProvider;
+            return this;
+        }
+
+        /**
+         * When {@code false} (the default), the SDK does not create IMA video players or run VAST playback; video APIs fail fast
+         * with {@link com.bidscube.sdk.interfaces.AdCallback#onAdFailed}. Use {@code true} with
+         * {@code com.bidscube:bidscube-sdk-full-video}; use {@code com.bidscube:bidscube-sdk-lite-no-video} for banner/image/native only.
+         * Image, native, and banner flows are unchanged.
+         */
+        public Builder videoAdsEnabled(boolean videoAdsEnabled) {
+            this.videoAdsEnabled = videoAdsEnabled;
+            return this;
+        }
+
+        /**
+         * When {@code true}, after video complete/skip the SDK auto-closes the fullscreen ad
+         * (releases player, no end card / last frame, fires {@code onAdClosed} once).
+         * When {@code false} (default): show Companion end card if present, otherwise keep the
+         * last video frame with a manual close button. Mini-game / post-video phases are not
+         * interrupted by linear video completion.
+         */
+        public Builder autoClose(boolean autoClose) {
+            this.autoClose = autoClose;
+            return this;
+        }
+
+        /**
+         * Enables parsing of OpenRTB-like pod metadata in SSP JSON responses. Default {@code true}.
+         * This does not send OpenRTB bid requests.
+         */
+        public Builder openRtbPodMetadataEnabled(boolean enabled) {
+            this.openRtbPodMetadataEnabled = enabled;
+            return this;
+        }
+
+        public Builder videoPodDurationValidationMode(PodDurationValidationMode mode) {
+            this.videoPodDurationValidationMode = mode != null
+                    ? mode
+                    : PodDurationValidationMode.LENIENT;
+            return this;
+        }
+
+        public Builder videoPodSkipPolicy(PodSkipPolicy policy) {
+            this.videoPodSkipPolicy = policy != null
+                    ? policy
+                    : PodSkipPolicy.SKIP_CURRENT_AND_CONTINUE;
+            return this;
+        }
+
+        public Builder videoPodContinueOnSlotError(boolean continueOnSlotError) {
+            this.videoPodContinueOnSlotError = continueOnSlotError;
+            return this;
+        }
+
+        public Builder videoPodShowCounter(boolean showPodCounter) {
+            this.videoPodShowCounter = showPodCounter;
             return this;
         }
 

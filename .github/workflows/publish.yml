@@ -61,17 +61,27 @@ jobs:
           echo "ANDROID_HOME=$ANDROID_SDK_ROOT" >> $GITHUB_ENV
           echo "PATH=$ANDROID_SDK_ROOT/cmdline-tools/latest/bin:$ANDROID_SDK_ROOT/platform-tools:$PATH" >> $GITHUB_ENV
           yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_SDK_ROOT" --licenses || true
-          "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_SDK_ROOT" "platform-tools" "platforms;android-34" "build-tools;34.0.0" || true
+          "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_SDK_ROOT" "platform-tools" "platforms;android-36" "build-tools;35.0.0"
           echo "sdk.dir=$ANDROID_SDK_ROOT" > local.properties
 
-      - name: Build AAR
-        run: ./gradlew clean :sdk:assembleRelease --no-daemon --stacktrace
+      - name: Build AARs
+        run: ./gradlew clean :sdk:assembleFullVideoRelease :sdk:assembleLiteNoVideoRelease :levelplay-adapter:assembleRelease --no-daemon --stacktrace
 
-      - name: Verify AAR
+      - name: Verify AARs
         run: |
-          if ! compgen -G "sdk/build/outputs/aar/*.aar" > /dev/null; then
-            echo "AAR not found"
-            ls -la sdk/build/outputs/aar 2>/dev/null || true
+          missing=0
+          for aar in \
+            sdk/build/outputs/aar/sdk-fullVideo-release.aar \
+            sdk/build/outputs/aar/sdk-liteNoVideo-release.aar \
+            levelplay-adapter/build/outputs/aar/levelplay-adapter-release.aar
+          do
+            if [ ! -f "$aar" ]; then
+              echo "AAR not found: $aar"
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            find sdk/build/outputs/aar levelplay-adapter/build/outputs/aar -name '*.aar' -print 2>/dev/null || true
             exit 1
           fi
 
@@ -87,9 +97,16 @@ jobs:
         with:
           tag_name: ${{ github.ref_name }}
           name: ${{ github.ref_name }}
-          body: "Bidscube Android SDK ${{ github.ref_name }}"
+          body: |
+            LevelPlay adapter 1.1.0 on Bidscube SDK full-video 1.2.12.
+
+            - Interstitial video and rewarded video each make one SSP request, on show.
+            - Rewarded pays only from onUserRewarded.
+            - Android TV uses FullscreenPolicy.AUTO (fullscreen on Leanback) and D-pad focus for banners.
           files: |
-            sdk/build/outputs/aar/sdk-release.aar
+            sdk/build/outputs/aar/sdk-fullVideo-release.aar
+            sdk/build/outputs/aar/sdk-liteNoVideo-release.aar
+            levelplay-adapter/build/outputs/aar/levelplay-adapter-release.aar
             LevelPlay-SDK-Android-release.zip
           draft: false
         env:

@@ -77,11 +77,11 @@ public class DeviceInfoProvider {
                     ifa,
                     dnt,
                     appVersion,
+                    config.getUserId(),
                     gdprApplies,
                     consentString,
                     usPrivacy,
-                    coppa,
-                    config.getUserId());
+                    coppa);
 
             new Handler(Looper.getMainLooper()).post(() -> callback.accept(deviceInfo));
         }).start();

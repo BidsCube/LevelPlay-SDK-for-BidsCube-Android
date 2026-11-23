@@ -2,13 +2,13 @@
 
 Android SDK for image, video, and native ads with GDPR/CCPA consent. This repository contains:
 
-- **`:sdk`** — core Bidscube Android SDK (AAR)
-- **`:levelplay-adapter`** — optional IronSource **LevelPlay** custom-network adapter for **native** Android apps (Kotlin/Java)
+- **`:sdk`** — Bidscube Android SDK **1.2.12** (`fullVideo` and `liteNoVideo` flavors)
+- **`:levelplay-adapter`** — IronSource **LevelPlay** custom-network adapter **1.1.0** for **native** Android apps (Kotlin/Java). It depends on the `fullVideo` flavor.
 
 ## Requirements
 
 - **Android** minSdk 24+
-- **Bidscube SDK** 1.0.2+ (`:sdk`)
+- **Bidscube SDK** 1.2.12 (`com.bidscube:bidscube-sdk-full-video` for video, `com.bidscube:bidscube-sdk-lite-no-video` for image/native only)
 - **LevelPlay mediation** (optional): add `com.bidscube:levelplay-bidscube-adapter` plus IronSource LevelPlay SDK on the Maven coordinate `com.unity3d.ads-mediation:mediation-sdk` (version in `gradle/libs.versions.toml`, e.g. 9.2.0)
 - Permissions: `INTERNET`, `ACCESS_NETWORK_STATE`
 - For LevelPlay: configure Bidscube **`placementId`** on the custom-network instance in the IronSource dashboard
@@ -21,11 +21,13 @@ Android SDK for image, video, and native ads with GDPR/CCPA consent. This reposi
 
 ```kotlin
 dependencies {
-    implementation("com.bidscube:bidscube-sdk:1.0.2")
+    implementation("com.bidscube:bidscube-sdk-full-video:1.2.12")
+    // Image/native only, no Media3/IMA:
+    // implementation("com.bidscube:bidscube-sdk-lite-no-video:1.2.12")
 }
 ```
 
-Do **not** use `@aar` on Maven coordinates unless you also declare all transitive SDK dependencies manually.
+For video, call `SDKConfig.Builder.videoAdsEnabled(true)`. Do **not** use `@aar` on Maven coordinates unless you also declare all transitive SDK dependencies manually.
 
 ### LevelPlay mediation (native Android)
 
@@ -33,27 +35,27 @@ Publishers normally add only:
 
 ```kotlin
 dependencies {
-    implementation("com.bidscube:levelplay-bidscube-adapter:1.0.2")
+    implementation("com.bidscube:levelplay-bidscube-adapter:1.1.0")
 }
 ```
 
-The adapter pulls `com.bidscube:bidscube-sdk` transitively. See **`docs/LEVELPLAY_MEDIATION.md`** and **`RELEASE_STATUS.md`** for dashboard classes, load/show behavior, OpenRTB status, and clean release archives.
+The adapter pulls `com.bidscube:bidscube-sdk-full-video` transitively. See **`docs/LEVELPLAY_MEDIATION.md`** and **`RELEASE_STATUS.md`** for dashboard classes, load/show behavior, pod settings, and clean release archives.
 
 The host app may still need IronSource LevelPlay SDK if your integration does not receive it transitively — see the adapter POM / your mediation setup.
 
 ### Local AAR (direct SDK only)
 
-Build this repo: `./gradlew :sdk:assembleRelease`, then copy `sdk/build/outputs/aar/sdk-release.aar` into your app `libs/` and add:
+Build this repo: `./gradlew :sdk:assembleFullVideoRelease`, then copy `sdk/build/outputs/aar/sdk-fullVideo-release.aar` into your app `libs/` and add:
 
 ```kotlin
 repositories { flatDir { dirs("libs") } }
-dependencies { implementation(files("libs/sdk-release.aar")) }
+dependencies { implementation(files("libs/sdk-fullVideo-release.aar")) }
 ```
 
 ### As a module
 
 In `settings.gradle.kts`: `include(":app", ":sdk")` (and point `:sdk` to this repo’s `sdk` folder if needed).  
-In app `build.gradle.kts`: `implementation(project(":sdk"))`.
+In app `build.gradle.kts`: `missingDimensionStrategy("videoMode", "fullVideo")` and `implementation(project(":sdk"))`.
 
 ---
 
@@ -66,6 +68,7 @@ import com.bidscube.sdk.config.SDKConfig;
 SDKConfig config = new SDKConfig.Builder(this)
         .enableLogging(true)
         .enableDebugMode(false)
+        .videoAdsEnabled(true) // required for VAST; false with lite-no-video
         .userId("YOUR_USER_ID") // optional — sent as user_id for postback
         .build();
 
@@ -110,8 +113,11 @@ AdCallback callback = new AdCallback() {
 BidscubeSDK.showImageAd("20212", callback);
 View imageView = BidscubeSDK.getImageAdView("20212", callback);
 
-// Video (showSkippableVideoAd is deprecated, use showVideoAd)
-BidscubeSDK.showVideoAd("20213", callback);
+// Interstitial video (skip allowed, never rewards). showVideoAd is the same path.
+BidscubeSDK.showInterstitialVideoAd("20213", callback);
+
+// Rewarded video. Grant the reward only in onUserRewarded.
+BidscubeSDK.showRewardedVideoAd("20213", callback);
 
 // Native
 BidscubeSDK.showNativeAd("20214", callback);
@@ -124,22 +130,7 @@ If the SDK was initialized with an application context, bind the current screen 
 BidscubeSDK.setActivity(activity);
 ```
 
-To render native ads yourself without a ready-made `View`:
-
-```java
-import com.bidscube.sdk.interfaces.NativeAdLoadCallback;
-
-BidscubeSDK.loadNativeAd("20214", new NativeAdLoadCallback() {
-    @Override
-    public void onNativeAdLoaded(String placementId, NativeAd nativeAd, String admJson, AdPosition position) {
-        // Build your host-side native presentation here.
-    }
-
-    @Override
-    public void onNativeAdFailed(String placementId, int errorCode, String errorMessage) {
-    }
-});
-```
+Custom native rendering uses `onAdRenderOverride` (below). `loadNativeAd` is not part of SDK 1.2.12.
 
 Display mode (full-screen, header, footer, sidebar) is driven by the server `position`; you can override with `BidscubeSDK.setAdPosition(AdPosition.HEADER)` (etc.).
 
@@ -181,8 +172,8 @@ Use `NativeAdBinder.bindToView(...)` / `NativeAdBinder.createBannerView(...)` fo
 From project root (wrapper is already in repo):
 
 ```bash
-./gradlew clean :sdk:assembleRelease --no-daemon
-# AAR: sdk/build/outputs/aar/sdk-release.aar
+./gradlew clean :sdk:assembleFullVideoRelease --no-daemon
+# AAR: sdk/build/outputs/aar/sdk-fullVideo-release.aar
 ```
 
 Adapter:
@@ -194,17 +185,17 @@ Adapter:
 Both modules in one go:
 
 ```bash
-./gradlew :sdk:assembleRelease :levelplay-adapter:assembleRelease --no-daemon
+./gradlew :sdk:assembleFullVideoRelease :levelplay-adapter:assembleRelease --no-daemon
 ```
 
 Requires **JDK 17+** and **Android SDK** (`ANDROID_HOME`).
 
 ### Autonomous Gradle layout (self-contained repo)
 
-- **Single repo** includes `:sdk` and `:levelplay-adapter`; `:levelplay-adapter` depends on `project(":sdk")` only — no extra Git checkouts.
+- **Single repo** includes `:sdk` and `:levelplay-adapter`; `:levelplay-adapter` depends on `project(":sdk")` flavor `fullVideo` — no extra Git checkouts.
 - **Repositories** are declared once in `settings.gradle.kts` via `dependencyResolutionManagement` (`google()`, `mavenCentral()`, JitPack). Subprojects do not add their own Maven repos.
 - **Versions** for all external libraries (Bidscube SDK + LevelPlay `mediation-sdk`) live in **`gradle/libs.versions.toml`** — bump there when upgrading.
-- **Signing**: `assembleRelease` does **not** require GPG. For Maven Central publish, set `BIDSCUBE_REQUIRE_SIGNING=true` in the environment so `Sign` tasks run (and configure GPG as before).
+- **Signing**: `assembleFullVideoRelease` / `assembleRelease` do **not** require GPG. For Maven Central publish, set `BIDSCUBE_REQUIRE_SIGNING=true` in the environment so `Sign` tasks run (and configure GPG as before).
 
 ---
 
@@ -225,4 +216,4 @@ Requires **JDK 17+** and **Android SDK** (`ANDROID_HOME`).
 
 MIT. See `LICENSE`.
 
-**Version:** Bidscube Android SDK **1.0.2** · LevelPlay adapter **1.0.2** — see `RELEASE_STATUS.md`.
+**Version:** Bidscube Android SDK **1.2.12** · LevelPlay adapter **1.1.0** — see `RELEASE_STATUS.md`.
