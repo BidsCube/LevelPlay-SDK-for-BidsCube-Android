@@ -1,6 +1,6 @@
 # Release status (LevelPlay — Android)
 
-**LevelPlay Android:** Banner, Interstitial, and Rewarded via `:levelplay-adapter` **1.1.0** on Bidscube SDK **full-video 1.2.12**. Android TV uses the SDK contract: `FullscreenPolicy.AUTO` (fullscreen on Leanback), D-pad focus on banners, rewarded Back confirm, no separate TV player.
+**LevelPlay Android:** adapter **1.2.13** on `com.bidscube:bidscube-sdk-full-video:1.2.13` and LevelPlay `mediation-sdk` **9.2.0**. The core SDK is not vendored in this repo.
 
 - **Banner:** one `getImageAdView` on load. Impression (`onAdOpened`) when the view is attached. `destroyAd` releases the view.
 - **Interstitial:** `showInterstitialVideoAd` on show. Optional `interstitial_format=image` keeps a static image interstitial. Load does not request a creative.

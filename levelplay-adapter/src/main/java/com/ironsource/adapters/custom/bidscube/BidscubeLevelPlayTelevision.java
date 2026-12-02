@@ -1,19 +1,22 @@
 package com.ironsource.adapters.custom.bidscube;
 
 import android.content.Context;
+import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.StateListDrawable;
 import android.util.Log;
 import android.view.View;
 
 import com.bidscube.sdk.BidscubeSDK;
 import com.bidscube.sdk.video.VideoUiDefaults;
-import com.bidscube.sdk.view.BannerViewFactory;
 
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 /**
- * LevelPlay entry to the SDK Android TV contract ({@code FullscreenPolicy.AUTO}, D-pad focus).
- * Video skip / reward / Back behavior stays inside the SDK.
+ * LevelPlay entry to the SDK Android TV contract ({@code FullscreenPolicy.AUTO}).
+ * D-pad focus for the banner root lives here because {@code BannerViewFactory} keeps its
+ * focus helper private in core 1.2.13. Skip, reward, and Back stay inside the SDK.
  */
 final class BidscubeLevelPlayTelevision {
 
@@ -23,14 +26,13 @@ final class BidscubeLevelPlayTelevision {
     }
 
     /**
-     * @param adapterInitializedSdk when this adapter just called {@code initialize} and the dashboard
-     *                              did not send a policy, match the SDK default {@code AUTO}
-     *                              (TV always fullscreen, phone follows position).
+     * @param applyDefaultAuto when this adapter is initializing the SDK and the dashboard
+     *                         did not send a policy, match the SDK default {@code AUTO}.
      */
-    static void applyPolicy(@NotNull Context context, @Nullable VideoUiDefaults.FullscreenPolicy policy, boolean adapterInitializedSdk) {
+    static void applyPolicy(@NotNull Context context, @Nullable VideoUiDefaults.FullscreenPolicy policy, boolean applyDefaultAuto) {
         if (policy != null) {
             BidscubeSDK.setVideoFullscreenPolicy(policy);
-        } else if (adapterInitializedSdk) {
+        } else if (applyDefaultAuto) {
             BidscubeSDK.setVideoFullscreenPolicy(VideoUiDefaults.FullscreenPolicy.AUTO);
         }
         if (VideoUiDefaults.isTelevision(context)) {
@@ -39,6 +41,24 @@ final class BidscubeLevelPlayTelevision {
     }
 
     static void prepareBanner(@NotNull Context context, @Nullable View view) {
-        BannerViewFactory.applyTelevisionFocusIfNeeded(context, view);
+        try {
+            if (view == null || !VideoUiDefaults.isTelevision(context)) {
+                return;
+            }
+            view.setFocusable(true);
+            view.setFocusableInTouchMode(true);
+            GradientDrawable focused = new GradientDrawable();
+            focused.setColor(Color.TRANSPARENT);
+            focused.setStroke(
+                    (int) (3 * context.getResources().getDisplayMetrics().density + 0.5f),
+                    Color.WHITE);
+            GradientDrawable normal = new GradientDrawable();
+            normal.setColor(Color.TRANSPARENT);
+            StateListDrawable states = new StateListDrawable();
+            states.addState(new int[]{android.R.attr.state_focused}, focused);
+            states.addState(new int[]{}, normal);
+            view.setForeground(states);
+        } catch (Throwable ignored) {
+        }
     }
 }

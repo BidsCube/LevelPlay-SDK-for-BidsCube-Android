@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<lint>
+    <!-- This module only checks that R8 keeps the adapter. It is not a shippable app. -->
+    <issue id="NotificationPermission" severity="ignore" />
+    <issue id="MissingApplicationIcon" severity="ignore" />
+</lint>

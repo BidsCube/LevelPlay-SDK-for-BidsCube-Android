@@ -2,11 +2,14 @@
 # Bump here when upgrading SDK, adapter, or third-party libs.
 
 [versions]
+bidscube-sdk = "1.2.13"
+levelplay-adapter = "1.2.13"
 unity-mediation-sdk = "9.2.0"
 jetbrains-annotations = "24.1.0"
+junit = "4.13.2"
 
 media3 = "1.4.1"
-desugar-jdk-libs = "2.0.4"
+desugar-jdk-libs = "2.1.4"
 google-ump = "2.2.0"
 play-services-ads-identifier = "18.0.1"
 interactivemedia = "3.33.0"
@@ -16,7 +19,9 @@ glide = "4.15.1"
 
 [libraries]
 unity-mediation-sdk = { group = "com.unity3d.ads-mediation", name = "mediation-sdk", version.ref = "unity-mediation-sdk" }
+bidscube-sdk-full-video = { group = "com.bidscube", name = "bidscube-sdk-full-video", version.ref = "bidscube-sdk" }
 jetbrains-annotations = { group = "org.jetbrains", name = "annotations", version.ref = "jetbrains-annotations" }
+junit = { group = "junit", name = "junit", version.ref = "junit" }
 
 androidx-media3-common = { group = "androidx.media3", name = "media3-common", version.ref = "media3" }
 androidx-media3-ui = { group = "androidx.media3", name = "media3-ui", version.ref = "media3" }

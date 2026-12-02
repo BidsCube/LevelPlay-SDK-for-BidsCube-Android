@@ -16,6 +16,7 @@ pluginManagement {
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.PREFER_SETTINGS)
     repositories {
+        mavenLocal()
         google()
         mavenCentral()
         maven { url = uri("https://jitpack.io") }
@@ -23,7 +24,5 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "levelplay-sdk-android"
-include(":sdk")
 include(":levelplay-adapter")
-//comment to ignore test app
-//include(":bidscube-testapp-android")
+include(":r8-consumer")

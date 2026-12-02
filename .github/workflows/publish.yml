@@ -64,24 +64,23 @@ jobs:
           "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_SDK_ROOT" "platform-tools" "platforms;android-36" "build-tools;35.0.0"
           echo "sdk.dir=$ANDROID_SDK_ROOT" > local.properties
 
-      - name: Build AARs
-        run: ./gradlew clean :sdk:assembleFullVideoRelease :sdk:assembleLiteNoVideoRelease :levelplay-adapter:assembleRelease --no-daemon --stacktrace
-
-      - name: Verify AARs
+      - name: Publish core SDK 1.2.13 to mavenLocal
         run: |
-          missing=0
-          for aar in \
-            sdk/build/outputs/aar/sdk-fullVideo-release.aar \
-            sdk/build/outputs/aar/sdk-liteNoVideo-release.aar \
-            levelplay-adapter/build/outputs/aar/levelplay-adapter-release.aar
-          do
-            if [ ! -f "$aar" ]; then
-              echo "AAR not found: $aar"
-              missing=1
-            fi
-          done
-          if [ "$missing" -ne 0 ]; then
-            find sdk/build/outputs/aar levelplay-adapter/build/outputs/aar -name '*.aar' -print 2>/dev/null || true
+          git clone --depth 1 --branch v1.2.13 https://github.com/BidsCube/bidscube-sdk-android.git /tmp/bidscube-sdk-android
+          cp /tmp/bidscube-sdk-android/gradle.properties.example /tmp/bidscube-sdk-android/gradle.properties
+          echo "sdk.dir=$ANDROID_SDK_ROOT" > /tmp/bidscube-sdk-android/local.properties
+          chmod +x /tmp/bidscube-sdk-android/gradlew
+          /tmp/bidscube-sdk-android/gradlew -p /tmp/bidscube-sdk-android :sdk:publishToMavenLocal --no-daemon --stacktrace
+
+      - name: Build adapter AAR
+        run: ./gradlew clean :levelplay-adapter:assembleRelease --no-daemon --stacktrace
+
+      - name: Verify AAR
+        run: |
+          aar=levelplay-adapter/build/outputs/aar/levelplay-adapter-release.aar
+          if [ ! -f "$aar" ]; then
+            echo "AAR not found: $aar"
+            find levelplay-adapter/build/outputs/aar -name '*.aar' -print 2>/dev/null || true
             exit 1
           fi
 
@@ -98,14 +97,13 @@ jobs:
           tag_name: ${{ github.ref_name }}
           name: ${{ github.ref_name }}
           body: |
-            LevelPlay adapter 1.1.0 on Bidscube SDK full-video 1.2.12.
+            LevelPlay adapter 1.2.13 on Bidscube SDK full-video 1.2.13.
 
-            - Interstitial video and rewarded video each make one SSP request, on show.
-            - Rewarded pays only from onUserRewarded.
-            - Android TV uses FullscreenPolicy.AUTO (fullscreen on Leanback) and D-pad focus for banners.
+            - Core SDK is a Maven dependency, not vendored in this repo.
+            - Consent, CCPA, and COPPA are applied before SDK init.
+            - HTTP 204 is no-fill. Reward fires only from onUserRewarded.
+            - Android TV uses FullscreenPolicy.AUTO.
           files: |
-            sdk/build/outputs/aar/sdk-fullVideo-release.aar
-            sdk/build/outputs/aar/sdk-liteNoVideo-release.aar
             levelplay-adapter/build/outputs/aar/levelplay-adapter-release.aar
             LevelPlay-SDK-Android-release.zip
           draft: false

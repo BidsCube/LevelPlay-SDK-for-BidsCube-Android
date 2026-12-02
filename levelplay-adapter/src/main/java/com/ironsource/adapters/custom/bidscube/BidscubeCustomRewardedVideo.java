@@ -22,6 +22,7 @@ import org.jetbrains.annotations.Nullable;
 public class BidscubeCustomRewardedVideo extends BaseRewardedVideo<BidscubeCustomAdapter> {
 
     @Nullable private volatile String readyPlacementId;
+    @Nullable private ShowCallback activeCallback;
 
     public BidscubeCustomRewardedVideo(NetworkSettings networkSettings) {
         super(networkSettings);
@@ -32,14 +33,10 @@ public class BidscubeCustomRewardedVideo extends BaseRewardedVideo<BidscubeCusto
         BidscubeLevelPlayServerParams params = BidscubeLevelPlayServerParams.from(adData);
         String placementId = params.placementId;
         if (placementId == null || placementId.isEmpty()) {
-            listener.onAdLoadFailed(AdapterErrorType.ADAPTER_ERROR_TYPE_INTERNAL, AdapterErrors.ADAPTER_ERROR_MISSING_PARAMS, "Missing placementId");
+            BidscubeLevelPlayState.runOnMain(() ->
+                    listener.onAdLoadFailed(AdapterErrorType.ADAPTER_ERROR_TYPE_INTERNAL, AdapterErrors.ADAPTER_ERROR_MISSING_PARAMS, "Missing placementId"));
             return;
         }
-        if (!BidscubeSDK.isInitialized()) {
-            listener.onAdLoadFailed(AdapterErrorType.ADAPTER_ERROR_TYPE_INTERNAL, AdapterErrors.ADAPTER_ERROR_INTERNAL, "BidscubeSDK is not initialized");
-            return;
-        }
-
         readyPlacementId = placementId;
         BidscubeLevelPlayState.runOnMain(listener::onAdLoadSuccess);
     }
@@ -63,27 +60,39 @@ public class BidscubeCustomRewardedVideo extends BaseRewardedVideo<BidscubeCusto
             return;
         }
         readyPlacementId = null;
-
-        try {
-            BidscubeLevelPlayTelevision.applyPolicy(activity, params.videoFullscreenPolicy, false);
-            BidscubeSDK.setActivity(activity);
-            BidscubeSDK.showRewardedVideoAd(placementId, new ShowCallback(listener));
-        } catch (Throwable throwable) {
-            listener.onAdShowFailed(AdapterErrors.ADAPTER_ERROR_INTERNAL, throwable.getMessage());
-        }
+        ShowCallback callback = new ShowCallback(listener);
+        activeCallback = callback;
+        BidscubeLevelPlayInitHelper.whenSdkReady(activity, adData, () -> {
+            try {
+                BidscubeLevelPlayTelevision.applyPolicy(activity, params.videoFullscreenPolicy, false);
+                BidscubeSDK.showRewardedVideoAd(placementId, callback);
+            } catch (Throwable throwable) {
+                BidscubeLevelPlayState.runOnMain(() ->
+                        listener.onAdShowFailed(AdapterErrors.ADAPTER_ERROR_INTERNAL, throwable.getMessage()));
+            }
+        }, () -> BidscubeLevelPlayState.runOnMain(() ->
+                listener.onAdShowFailed(AdapterErrors.ADAPTER_ERROR_INTERNAL, "BidscubeSDK is not initialized")));
     }
 
     @Override
     public void destroyAd(@NotNull AdData adData) {
         readyPlacementId = null;
+        if (activeCallback != null) {
+            activeCallback.clear();
+            activeCallback = null;
+        }
     }
 
-    private static final class ShowCallback implements AdCallback {
-        private final RewardedVideoAdListener listener;
+    static final class ShowCallback implements AdCallback {
+        @Nullable private RewardedVideoAdListener listener;
         private boolean didReward;
 
-        private ShowCallback(RewardedVideoAdListener listener) {
+        ShowCallback(RewardedVideoAdListener listener) {
             this.listener = listener;
+        }
+
+        void clear() {
+            listener = null;
         }
 
         @Override
@@ -96,10 +105,14 @@ public class BidscubeCustomRewardedVideo extends BaseRewardedVideo<BidscubeCusto
 
         @Override
         public void onAdDisplayed(String placementId) {
+            RewardedVideoAdListener current = listener;
+            if (current == null) {
+                return;
+            }
             BidscubeLevelPlayState.runOnMain(() -> {
-                listener.onAdOpened();
+                current.onAdOpened();
                 try {
-                    listener.onAdVisible();
+                    current.onAdVisible();
                 } catch (Throwable ignored) {
                 }
             });
@@ -107,29 +120,48 @@ public class BidscubeCustomRewardedVideo extends BaseRewardedVideo<BidscubeCusto
 
         @Override
         public void onAdClicked(String placementId) {
-            BidscubeLevelPlayState.runOnMain(listener::onAdClicked);
+            RewardedVideoAdListener current = listener;
+            if (current != null) {
+                BidscubeLevelPlayState.runOnMain(current::onAdClicked);
+            }
         }
 
         @Override
         public void onAdClosed(String placementId) {
-            BidscubeLevelPlayState.runOnMain(listener::onAdClosed);
+            RewardedVideoAdListener current = listener;
+            if (current != null) {
+                BidscubeLevelPlayState.runOnMain(current::onAdClosed);
+            }
         }
 
         @Override
         public void onAdFailed(String placementId, int errorCode, String errorMessage) {
-            BidscubeLevelPlayState.runOnMain(() ->
-                    listener.onAdShowFailed(BidscubeLevelPlayErrors.errorCode(errorCode), errorMessage)
-            );
+            RewardedVideoAdListener current = listener;
+            if (current != null) {
+                BidscubeLevelPlayState.runOnMain(() ->
+                        current.onAdShowFailed(BidscubeLevelPlayErrors.errorCode(errorCode), errorMessage));
+            }
         }
 
         @Override
         public void onVideoAdStarted(String placementId) {
-            BidscubeLevelPlayState.runOnMain(listener::onAdStarted);
+            RewardedVideoAdListener current = listener;
+            if (current != null) {
+                BidscubeLevelPlayState.runOnMain(current::onAdStarted);
+            }
         }
 
         @Override
         public void onVideoAdCompleted(String placementId) {
-            BidscubeLevelPlayState.runOnMain(listener::onAdEnded);
+            RewardedVideoAdListener current = listener;
+            if (current != null) {
+                BidscubeLevelPlayState.runOnMain(current::onAdEnded);
+            }
+        }
+
+        @Override
+        public void onVideoAdSkipped(String placementId) {
+            // Skip never grants a reward.
         }
 
         @Override
@@ -138,7 +170,10 @@ public class BidscubeCustomRewardedVideo extends BaseRewardedVideo<BidscubeCusto
                 return;
             }
             didReward = true;
-            BidscubeLevelPlayState.runOnMain(listener::onAdRewarded);
+            RewardedVideoAdListener current = listener;
+            if (current != null) {
+                BidscubeLevelPlayState.runOnMain(current::onAdRewarded);
+            }
         }
     }
 }

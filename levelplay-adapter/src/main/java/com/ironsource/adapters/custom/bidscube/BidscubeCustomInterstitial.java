@@ -16,7 +16,7 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 /**
- * Load does not request a creative. SDK 1.2.12 has no preload API
+ * Load does not request a creative. SDK 1.2.13 has no preload API
  * ({@code get*AdView} renders immediately), so the only SSP request happens in {@link #showAd}.
  * Default format is interstitial video. Set instance param {@code interstitial_format=image}
  * for a static image interstitial.
@@ -25,6 +25,7 @@ public class BidscubeCustomInterstitial extends BaseInterstitial<BidscubeCustomA
 
     @Nullable private volatile String readyPlacementId;
     private volatile boolean imageFormat;
+    @Nullable private ShowCallback activeCallback;
 
     public BidscubeCustomInterstitial(NetworkSettings networkSettings) {
         super(networkSettings);
@@ -35,14 +36,10 @@ public class BidscubeCustomInterstitial extends BaseInterstitial<BidscubeCustomA
         BidscubeLevelPlayServerParams params = BidscubeLevelPlayServerParams.from(adData);
         String placementId = params.placementId;
         if (placementId == null || placementId.isEmpty()) {
-            listener.onAdLoadFailed(AdapterErrorType.ADAPTER_ERROR_TYPE_INTERNAL, AdapterErrors.ADAPTER_ERROR_MISSING_PARAMS, "Missing placementId");
+            BidscubeLevelPlayState.runOnMain(() ->
+                    listener.onAdLoadFailed(AdapterErrorType.ADAPTER_ERROR_TYPE_INTERNAL, AdapterErrors.ADAPTER_ERROR_MISSING_PARAMS, "Missing placementId"));
             return;
         }
-        if (!BidscubeSDK.isInitialized()) {
-            listener.onAdLoadFailed(AdapterErrorType.ADAPTER_ERROR_TYPE_INTERNAL, AdapterErrors.ADAPTER_ERROR_INTERNAL, "BidscubeSDK is not initialized");
-            return;
-        }
-
         readyPlacementId = placementId;
         imageFormat = params.imageInterstitial;
         BidscubeLevelPlayState.runOnMain(listener::onAdLoadSuccess);
@@ -68,31 +65,42 @@ public class BidscubeCustomInterstitial extends BaseInterstitial<BidscubeCustomA
         }
         readyPlacementId = null;
         boolean showImage = params.imageInterstitial || imageFormat;
-
-        try {
-            BidscubeLevelPlayTelevision.applyPolicy(activity, params.videoFullscreenPolicy, false);
-            BidscubeSDK.setActivity(activity);
-            AdCallback callback = new ShowCallback(listener);
-            if (showImage) {
-                BidscubeSDK.showImageAd(placementId, callback);
-            } else {
-                BidscubeSDK.showInterstitialVideoAd(placementId, callback);
+        ShowCallback callback = new ShowCallback(listener);
+        activeCallback = callback;
+        BidscubeLevelPlayInitHelper.whenSdkReady(activity, adData, () -> {
+            try {
+                BidscubeLevelPlayTelevision.applyPolicy(activity, params.videoFullscreenPolicy, false);
+                if (showImage) {
+                    BidscubeSDK.showImageAd(placementId, callback);
+                } else {
+                    BidscubeSDK.showInterstitialVideoAd(placementId, callback);
+                }
+            } catch (Throwable throwable) {
+                BidscubeLevelPlayState.runOnMain(() ->
+                        listener.onAdShowFailed(AdapterErrors.ADAPTER_ERROR_INTERNAL, throwable.getMessage()));
             }
-        } catch (Throwable throwable) {
-            listener.onAdShowFailed(AdapterErrors.ADAPTER_ERROR_INTERNAL, throwable.getMessage());
-        }
+        }, () -> BidscubeLevelPlayState.runOnMain(() ->
+                listener.onAdShowFailed(AdapterErrors.ADAPTER_ERROR_INTERNAL, "BidscubeSDK is not initialized")));
     }
 
     @Override
     public void destroyAd(@NotNull AdData adData) {
         readyPlacementId = null;
+        if (activeCallback != null) {
+            activeCallback.clear();
+            activeCallback = null;
+        }
     }
 
-    private static final class ShowCallback implements AdCallback {
-        private final InterstitialAdListener listener;
+    static final class ShowCallback implements AdCallback {
+        @Nullable private InterstitialAdListener listener;
 
-        private ShowCallback(InterstitialAdListener listener) {
+        ShowCallback(InterstitialAdListener listener) {
             this.listener = listener;
+        }
+
+        void clear() {
+            listener = null;
         }
 
         @Override
@@ -105,24 +113,35 @@ public class BidscubeCustomInterstitial extends BaseInterstitial<BidscubeCustomA
 
         @Override
         public void onAdDisplayed(String placementId) {
-            BidscubeLevelPlayState.runOnMain(listener::onAdOpened);
+            InterstitialAdListener current = listener;
+            if (current != null) {
+                BidscubeLevelPlayState.runOnMain(current::onAdOpened);
+            }
         }
 
         @Override
         public void onAdClicked(String placementId) {
-            BidscubeLevelPlayState.runOnMain(listener::onAdClicked);
+            InterstitialAdListener current = listener;
+            if (current != null) {
+                BidscubeLevelPlayState.runOnMain(current::onAdClicked);
+            }
         }
 
         @Override
         public void onAdClosed(String placementId) {
-            BidscubeLevelPlayState.runOnMain(listener::onAdClosed);
+            InterstitialAdListener current = listener;
+            if (current != null) {
+                BidscubeLevelPlayState.runOnMain(current::onAdClosed);
+            }
         }
 
         @Override
         public void onAdFailed(String placementId, int errorCode, String errorMessage) {
-            BidscubeLevelPlayState.runOnMain(() ->
-                    listener.onAdShowFailed(BidscubeLevelPlayErrors.errorCode(errorCode), errorMessage)
-            );
+            InterstitialAdListener current = listener;
+            if (current != null) {
+                BidscubeLevelPlayState.runOnMain(() ->
+                        current.onAdShowFailed(BidscubeLevelPlayErrors.errorCode(errorCode), errorMessage));
+            }
         }
     }
 }

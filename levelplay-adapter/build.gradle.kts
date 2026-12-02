@@ -13,7 +13,6 @@ android {
     defaultConfig {
         minSdk = 24
         consumerProguardFiles("consumer-rules.pro")
-        missingDimensionStrategy("videoMode", "fullVideo")
     }
 
     buildTypes {
@@ -33,12 +32,13 @@ android {
 }
 
 dependencies {
-    implementation(project(":sdk"))
+    implementation(libs.bidscube.sdk.full.video)
     implementation(libs.unity.mediation.sdk)
     implementation(libs.jetbrains.annotations)
+    testImplementation(libs.junit)
 }
 
-val adapterVersion = System.getenv("BidscubeLevelPlayAdapterVersion") ?: "1.1.0"
+val adapterVersion = libs.versions.levelplay.adapter.get()
 
 afterEvaluate {
     val releaseComponent = components.findByName("release")
@@ -78,28 +78,6 @@ afterEvaluate {
                             connection.set("scm:git:git://github.com/BidsCube/LevelPlay-SDK-Android.git")
                             developerConnection.set("scm:git:ssh://github.com/BidsCube/LevelPlay-SDK-Android.git")
                             url.set("https://github.com/BidsCube/LevelPlay-SDK-Android")
-                        }
-
-                        withXml {
-                            val root = asNode() as groovy.util.Node
-                            val dependencies = root.get("dependencies") as? groovy.util.NodeList ?: return@withXml
-                            if (dependencies.isEmpty()) {
-                                return@withXml
-                            }
-                            val depParent = dependencies[0] as groovy.util.Node
-                            for (child in depParent.children()) {
-                                val dep = child as? groovy.util.Node ?: continue
-                                val groupList = dep.get("groupId") as groovy.util.NodeList
-                                val artifactList = dep.get("artifactId") as groovy.util.NodeList
-                                if (groupList.isEmpty() || artifactList.isEmpty()) {
-                                    continue
-                                }
-                                val group = (groupList[0] as groovy.util.Node).text()
-                                val artifact = (artifactList[0] as groovy.util.Node).text()
-                                if (group == "com.bidscube" && (artifact == "sdk" || artifact == "bidscube-sdk")) {
-                                    (artifactList[0] as groovy.util.Node).setValue("bidscube-sdk-full-video")
-                                }
-                            }
                         }
                     }
                 }

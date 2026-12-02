@@ -100,7 +100,9 @@ final class BidscubeLevelPlayServerParams {
     static BidscubeLevelPlayServerParams from(@NotNull AdData adData) {
         String placementId = firstNonEmpty(
                 adData.getString(KEY_PLACEMENT),
-                adData.getString("placement_id")
+                adData.getString("placement_id"),
+                mapString(adData.getAdUnitData(), KEY_PLACEMENT),
+                mapString(adData.getAdUnitData(), "placement_id")
         );
         String requestAuthority = adData.getString(KEY_REQUEST_AUTHORITY);
         String sspHost = adData.getString(KEY_SSP_HOST);
@@ -248,14 +250,25 @@ final class BidscubeLevelPlayServerParams {
     }
 
     @Nullable
-    private static String firstNonEmpty(@Nullable String a, @Nullable String b) {
-        if (!isEmpty(a)) {
-            return a.trim();
+    private static String firstNonEmpty(@Nullable String... values) {
+        if (values == null) {
+            return null;
         }
-        if (!isEmpty(b)) {
-            return b.trim();
+        for (String value : values) {
+            if (!isEmpty(value)) {
+                return value.trim();
+            }
         }
         return null;
+    }
+
+    @Nullable
+    private static String mapString(@Nullable java.util.Map<String, Object> map, @NotNull String key) {
+        if (map == null) {
+            return null;
+        }
+        Object value = map.get(key);
+        return value == null ? null : String.valueOf(value);
     }
 
     @Nullable

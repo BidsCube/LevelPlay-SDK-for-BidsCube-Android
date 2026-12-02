@@ -12,7 +12,7 @@ Bidscube Android SDK full-video 1.2.12 (`:sdk` flavor `fullVideo`)
 Bidscube ad request / rendering
 ```
 
-The adapter compiles against the `fullVideo` flavor and publishes a dependency on `com.bidscube:bidscube-sdk-full-video:1.2.12` (Media3 + IMA). Do not use `bidscube-sdk-lite-no-video` with this adapter: rewarded and interstitial video fail closed when video is absent.
+The adapter compiles against `com.bidscube:bidscube-sdk-full-video:1.2.13` (Media3 + IMA). Do not use `bidscube-sdk-lite-no-video` with this adapter: rewarded and interstitial video fail closed when video is absent. The core sources are not in this repository.
 
 ## Supported formats
 
@@ -29,7 +29,7 @@ The adapter compiles against the `fullVideo` flavor and publishes a dependency o
 Publishers should normally add only:
 
 ```kotlin
-implementation("com.bidscube:levelplay-bidscube-adapter:1.1.0")
+implementation("com.bidscube:levelplay-bidscube-adapter:1.2.13")
 ```
 
 The adapter POM pulls `com.bidscube:bidscube-sdk-full-video` transitively. That artifact brings Media3 and IMA. The host app still needs the IronSource LevelPlay SDK (`com.unity3d.ads-mediation:mediation-sdk`) if the app does not already have it.
@@ -39,7 +39,7 @@ Do **not** use `@aar` on Maven coordinates unless you manually declare all trans
 Direct SDK only (no LevelPlay), video enabled:
 
 ```kotlin
-implementation("com.bidscube:bidscube-sdk-full-video:1.2.12")
+implementation("com.bidscube:bidscube-sdk-full-video:1.2.13")
 ```
 
 Call `SDKConfig.Builder.videoAdsEnabled(true)` before any video placement. The adapter sets this when it is the component that calls `BidscubeSDK.initialize`. If the host initializes first, the adapter does not overwrite that config.
@@ -117,7 +117,7 @@ Same contract as the full-video SDK. Detection is `VideoUiDefaults.isTelevision`
 
 `video_fullscreen_policy=windowed` forces a window even on TV (QA). `fullscreen` forces fullscreen on phone and TV. Omit the key for `AUTO`.
 
-Library manifests declare `android.software.leanback` and `android.hardware.touchscreen` with `required=false`, so a phone app can still ship and a TV device is not filtered out.
+Library manifests do not declare Leanback or extra permissions. TV fullscreen is decided at runtime by `VideoUiDefaults.isTelevision` inside the core SDK. A library must not add `LEANBACK_LAUNCHER`.
 
 ## Clean release archive
 
